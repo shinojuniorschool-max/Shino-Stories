@@ -7,9 +7,13 @@ import {
   Camera,
   ChevronRight,
 } from 'lucide-react';
-import type { CategoryFilter, PassState, Story } from '../types/story';
+import type {
+  CategoryFilter,
+  CategoryItem,
+  PassState,
+  Story,
+} from '../types/story';
 import {
-  CATEGORY_FILTERS,
   canReadStory,
   filterStoriesByCategory,
   formatDateBR,
@@ -19,6 +23,7 @@ import { StoryCoverArt } from './StoryCoverArt';
 
 interface ShelfViewProps {
   stories: Story[];
+  categories: CategoryItem[];
   selectedCategory: CategoryFilter;
   onSelectCategory: (cat: CategoryFilter) => void;
   passState: PassState;
@@ -28,6 +33,7 @@ interface ShelfViewProps {
 
 export const ShelfView: React.FC<ShelfViewProps> = ({
   stories,
+  categories,
   selectedCategory,
   onSelectCategory,
   passState,
@@ -35,6 +41,10 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
   onOpenPassTab,
 }) => {
   const passActive = isPassCurrentlyActive(passState);
+  const categoryFilters: CategoryFilter[] = [
+    'Todas',
+    ...categories.map((cat) => cat.name),
+  ];
   const filteredStories = filterStoriesByCategory(stories, selectedCategory);
   const featuredStory =
     stories.find((s) => s.accessType === 'gratis' && s.isFeatured) ??
@@ -141,7 +151,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
       {/* Interactive Category Filter Row */}
       <section aria-label="Filtrar histórias por categoria">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          {CATEGORY_FILTERS.map((category) => {
+          {categoryFilters.map((category) => {
             const isActive = selectedCategory === category;
             return (
               <button

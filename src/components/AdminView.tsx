@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FileUp,
   KeyRound,
@@ -12,23 +12,32 @@ import {
   UserPlus,
   LogOut,
   FileText,
+  FolderPlus,
+  Tags,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import type {
   AccessType,
   AgeRange,
+  CategoryItem,
   Story,
   StoryCategory,
   StudentAccess,
 } from '../types/story';
 import {
-  STORY_CATEGORIES,
+  canDeleteCategory,
+  countStoriesByCategory,
   formatDateBR,
   getDefaultAccessUntilDate,
   getStudentAccessStatus,
   hashAdminPin,
   isValidEmail,
+  normalizeCategoryName,
   resolveConfiguredAdminPin,
   validateAdminPin,
+  validateCategoryName,
   validateNewAdminPin,
 } from '../utils/accessRules';
 import { extractPdfMetadataAndCover } from '../services/pdfService';
@@ -38,26 +47,34 @@ const PERSONAL_PIN_HASH_STORAGE_KEY = 'shino_stories_admin_pin_hash_v1';
 
 interface AdminViewProps {
   stories: Story[];
+  categories: CategoryItem[];
   students: StudentAccess[];
   onAddPdfStory: (story: Story, pdfBuffer: ArrayBuffer) => Promise<void>;
   onToggleStoryAccess: (storyId: string) => Promise<void>;
   onDeleteStory: (storyId: string) => Promise<void>;
   onPreviewStory: (story: Story) => void;
+  onAddCategory: (name: string) => Promise<void>;
+  onRenameCategory: (categoryId: string, newName: string) => Promise<void>;
+  onDeleteCategory: (categoryId: string) => Promise<void>;
   onAddStudent: (email: string, acessoAte: string) => void;
   onToggleStudentActive: (studentId: string) => void;
   onDeleteStudent: (studentId: string) => void;
   onExitAdmin?: () => void;
 }
 
-type AdminSubTab = 'upload' | 'alunos';
+type AdminSubTab = 'upload' | 'categorias' | 'alunos';
 
 export const AdminView: React.FC<AdminViewProps> = ({
   stories,
+  categories,
   students,
   onAddPdfStory,
   onToggleStoryAccess,
   onDeleteStory,
   onPreviewStory,
+  onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
   onAddStudent,
   onToggleStudentActive,
   onDeleteStudent,
@@ -87,7 +104,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // Upload PDF Form State
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<StoryCategory>('Gibis da Luísa');
+  const [category, setCategory] = useState<StoryCategory>(
+    () => categories[0]?.name ?? 'Gibis da Luísa'
+  );
   const [ageRange, setAgeRange] = useState<AgeRange>('5-7 anos');
   const [accessType, setAccessType] = useState<AccessType>('exclusivo');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -101,6 +120,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
   >(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Dynamic Categories Management State
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryFeedback, setCategoryFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null
+  );
+  const [editingCategoryName, setEditingCategoryName] = useState('');
+  const [confirmDeleteCategoryId, setConfirmDeleteCategoryId] = useState<
+    string | null
+  >(null);
+
   // Student Access Form State
   const [studentEmail, setStudentEmail] = useState('');
   const [studentAccessUntil, setStudentAccessUntil] = useState(() =>
@@ -110,6 +144,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  // Keep PDF upload category select synchronized when categories are added, renamed, or deleted
+  useEffect(() => {
+    if (categories.length === 0) {
+      setCategory('');
+      return;
+    }
+    const stillExists = categories.some((c) => c.name === category);
+    if (!stillExists) {
+      setCategory(categories[0].name);
+    }
+  }, [categories, category]);
+
+  const categoryCounts = countStoriesByCategory(
+    stories,
+    categories.map((c) => c.name)
+  );
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,6 +246,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       });
       return;
     }
+    if (!category) {
+      setUploadFeedback({
+        type: 'error',
+        message:
+          'Cadastre pelo menos uma categoria na aba "Gerenciar Categorias" antes de subir um PDF.',
+      });
+      return;
+    }
     if (!selectedFile) {
       setUploadFeedback({
         type: 'error',
@@ -273,6 +332,133 @@ export const AdminView: React.FC<AdminViewProps> = ({
       type: 'success',
       message: 'Aluno cadastrado com acesso ativo por 6 meses!',
     });
+  };
+
+  const handleAddCategorySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCategoryFeedback(null);
+
+    const validationError = validateCategoryName(newCategoryName, categories);
+    if (validationError) {
+      setCategoryFeedback({
+        type: 'error',
+        message: validationError,
+      });
+      return;
+    }
+
+    const cleanName = normalizeCategoryName(newCategoryName);
+    setSavingCategory(true);
+    try {
+      await onAddCategory(cleanName);
+      setNewCategoryName('');
+      setCategoryFeedback({
+        type: 'success',
+        message: `Categoria "${cleanName}" adicionada com sucesso! Ela já aparece na Estante e no formulário de PDF.`,
+      });
+    } catch {
+      setCategoryFeedback({
+        type: 'error',
+        message: 'Não foi possível salvar a nova categoria. Tente novamente.',
+      });
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleStartEditCategory = (cat: CategoryItem) => {
+    setCategoryFeedback(null);
+    setConfirmDeleteCategoryId(null);
+    setEditingCategoryId(cat.id);
+    setEditingCategoryName(cat.name);
+  };
+
+  const handleSaveEditCategory = async (cat: CategoryItem) => {
+    setCategoryFeedback(null);
+    const validationError = validateCategoryName(
+      editingCategoryName,
+      categories,
+      cat.id
+    );
+    if (validationError) {
+      setCategoryFeedback({
+        type: 'error',
+        message: validationError,
+      });
+      return;
+    }
+
+    const cleanName = normalizeCategoryName(editingCategoryName);
+    if (cleanName === cat.name) {
+      setEditingCategoryId(null);
+      return;
+    }
+
+    setSavingCategory(true);
+    try {
+      await onRenameCategory(cat.id, cleanName);
+      const linkedCount = categoryCounts[cat.name] ?? 0;
+      setEditingCategoryId(null);
+      setCategoryFeedback({
+        type: 'success',
+        message:
+          linkedCount > 0
+            ? `Categoria renomeada para "${cleanName}" e ${linkedCount} ${
+                linkedCount === 1
+                  ? 'história vinculada foi atualizada'
+                  : 'histórias vinculadas foram atualizadas'
+              } automaticamente.`
+            : `Categoria renomeada para "${cleanName}" com sucesso.`,
+      });
+    } catch {
+      setCategoryFeedback({
+        type: 'error',
+        message: 'Não foi possível renomear a categoria.',
+      });
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleRequestDeleteCategory = (cat: CategoryItem) => {
+    setCategoryFeedback(null);
+    setEditingCategoryId(null);
+
+    const check = canDeleteCategory(cat.name, stories);
+    if (!check.allowed) {
+      setConfirmDeleteCategoryId(null);
+      setCategoryFeedback({
+        type: 'error',
+        message: `Não é possível excluir "${cat.name}" porque ${
+          check.linkedCount === 1
+            ? 'existe 1 história vinculada'
+            : `existem ${check.linkedCount} histórias vinculadas`
+        } a esta categoria. Renomeie a categoria ou exclua as histórias vinculadas primeiro.`,
+      });
+      return;
+    }
+
+    setConfirmDeleteCategoryId(cat.id);
+  };
+
+  const handleConfirmDeleteCategory = async (cat: CategoryItem) => {
+    setCategoryFeedback(null);
+    setSavingCategory(true);
+    try {
+      await onDeleteCategory(cat.id);
+      setConfirmDeleteCategoryId(null);
+      setCategoryFeedback({
+        type: 'success',
+        message: `Categoria "${cat.name}" excluída com sucesso.`,
+      });
+    } catch {
+      setCategoryFeedback({
+        type: 'error',
+        message: 'Não foi possível excluir a categoria.',
+      });
+    } finally {
+      setSavingCategory(false);
+    }
   };
 
   // PIN Lock Screen
@@ -407,7 +593,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50"
       >
         <button
           type="button"
@@ -422,6 +608,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
         >
           <FileUp className="w-4 h-4 shrink-0" />
           <span className="truncate">Subir Nova História (PDF)</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'categorias'}
+          onClick={() => setActiveSubTab('categorias')}
+          className={`min-h-[44px] px-3 py-2 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all ${
+            activeSubTab === 'categorias'
+              ? 'bg-[#005EB2] text-white shadow-sm'
+              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#022359]'
+          }`}
+        >
+          <Tags className="w-4 h-4 shrink-0" />
+          <span className="truncate">Gerenciar Categorias</span>
         </button>
         <button
           type="button"
@@ -480,13 +680,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     onChange={(e) =>
                       setCategory(e.target.value as StoryCategory)
                     }
-                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                    disabled={categories.length === 0}
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705] disabled:opacity-60"
                   >
-                    {STORY_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
+                    {categories.length === 0 ? (
+                      <option value="">Cadastre uma categoria</option>
+                    ) : (
+                      categories.map((cat) => (
+                        <option key={cat.id} value={cat.name}>
+                          {cat.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 
@@ -723,7 +928,219 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 2: Manage Students / Acessos */}
+      {/* SUB-TAB 2: Manage Dynamic Categories */}
+      {activeSubTab === 'categorias' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Add Category Form */}
+          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+                Gerenciar Categorias
+              </h2>
+              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/70">
+                Crie novos temas para a Estante, aba Categorias e upload de
+                PDFs. Salvo localmente com serviço preparado para Supabase.
+              </p>
+            </div>
+
+            <form onSubmit={handleAddCategorySubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="new-category-name"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                >
+                  Nome da Nova Categoria
+                </label>
+                <input
+                  id="new-category-name"
+                  type="text"
+                  maxLength={40}
+                  placeholder="Ex.: Ciências, Artes, Aventuras..."
+                  value={newCategoryName}
+                  onChange={(e) => {
+                    setNewCategoryName(e.target.value);
+                    if (categoryFeedback) setCategoryFeedback(null);
+                  }}
+                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingCategory}
+                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#022359] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+              >
+                <FolderPlus className="w-5 h-5" />
+                Adicionar Categoria
+              </button>
+            </form>
+
+            {categoryFeedback && (
+              <div
+                role="alert"
+                className={`rounded-xl p-3 text-xs font-bold flex items-start gap-2 ${
+                  categoryFeedback.type === 'success'
+                    ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80]'
+                    : 'bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E]'
+                }`}
+              >
+                {categoryFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{categoryFeedback.message}</span>
+              </div>
+            )}
+          </section>
+
+          {/* Categories List */}
+          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+                Categorias Cadastradas
+              </h2>
+              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
+                {categories.length}{' '}
+                {categories.length === 1 ? 'categoria' : 'categorias'}
+              </span>
+            </div>
+
+            {categories.length === 0 ? (
+              <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
+                Nenhuma categoria cadastrada ainda.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
+                {categories.map((cat) => {
+                  const linkedCount = categoryCounts[cat.name] ?? 0;
+                  const isEditing = editingCategoryId === cat.id;
+                  const isConfirmingDelete =
+                    confirmDeleteCategoryId === cat.id;
+
+                  return (
+                    <div
+                      key={cat.id}
+                      className="py-3.5 first:pt-0 last:pb-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                    >
+                      {isEditing ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleSaveEditCategory(cat);
+                          }}
+                          className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full"
+                        >
+                          <input
+                            type="text"
+                            maxLength={40}
+                            aria-label={`Editar nome da categoria ${cat.name}`}
+                            value={editingCategoryName}
+                            onChange={(e) =>
+                              setEditingCategoryName(e.target.value)
+                            }
+                            autoFocus
+                            className="flex-1 min-w-[160px] min-h-[40px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#005EB2] dark:border-[#FBD705] px-3 text-sm font-bold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                          />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="submit"
+                              disabled={savingCategory}
+                              aria-label={`Salvar novo nome para ${cat.name}`}
+                              className="min-h-[40px] px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Salvar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCategoryId(null);
+                                setCategoryFeedback(null);
+                              }}
+                              aria-label="Cancelar edição da categoria"
+                              className="min-h-[40px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Cancelar
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1">
+                            <p className="font-display font-bold text-sm sm:text-base text-[#022359] dark:text-[#E7F1F9] truncate">
+                              {cat.name}
+                            </p>
+                            <p className="mt-0.5 text-xs font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
+                              {linkedCount === 0
+                                ? 'Nenhuma história vinculada'
+                                : linkedCount === 1
+                                ? '1 história vinculada'
+                                : `${linkedCount} histórias vinculadas`}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isConfirmingDelete ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingCategory}
+                                  onClick={() =>
+                                    handleConfirmDeleteCategory(cat)
+                                  }
+                                  aria-label={`Confirmar exclusão da categoria ${cat.name}`}
+                                  className="min-h-[38px] px-3 rounded-xl bg-[#C50606] text-white text-xs font-bold"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteCategoryId(null)
+                                  }
+                                  className="min-h-[38px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] text-xs font-bold"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditCategory(cat)}
+                                  aria-label={`Editar categoria ${cat.name}`}
+                                  className="min-h-[38px] px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#005EB2] dark:text-[#FBD705] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRequestDeleteCategory(cat)
+                                  }
+                                  aria-label={`Excluir categoria ${cat.name}`}
+                                  className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: Manage Students / Acessos */}
       {activeSubTab === 'alunos' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Add Student Form */}

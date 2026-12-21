@@ -1,5 +1,6 @@
 import type {
   CategoryFilter,
+  CategoryItem,
   PassState,
   Story,
   StudentAccess,
@@ -9,16 +10,18 @@ export const FORBIDDEN_ADMIN_PINS = new Set(['1234', '0000', '1111']);
 export const PASS_PRICE_BRL = 29.9;
 export const PASS_DURATION_MONTHS = 6;
 
-export const STORY_CATEGORIES: readonly [
+export const DEFAULT_STORY_CATEGORIES: readonly string[] = [
   'Gibis da Luísa',
   'Inglês',
   'Bíblicas',
   'Matemática',
-] = ['Gibis da Luísa', 'Inglês', 'Bíblicas', 'Matemática'] as const;
+] as const;
+
+export const STORY_CATEGORIES = DEFAULT_STORY_CATEGORIES;
 
 export const CATEGORY_FILTERS: readonly CategoryFilter[] = [
   'Todas',
-  ...STORY_CATEGORIES,
+  ...DEFAULT_STORY_CATEGORIES,
 ];
 
 /**
@@ -131,19 +134,85 @@ export function filterStoriesByCategory(
 }
 
 /**
- * Counts stories per category for the Categories tab.
+ * Counts stories per category for the Categories tab and Admin management.
  */
 export function countStoriesByCategory(
-  stories: Story[]
+  stories: Story[],
+  categoryNames: readonly string[] = DEFAULT_STORY_CATEGORIES
 ): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const cat of STORY_CATEGORIES) {
+  for (const cat of categoryNames) {
     counts[cat] = 0;
   }
   for (const story of stories) {
     counts[story.category] = (counts[story.category] ?? 0) + 1;
   }
   return counts;
+}
+
+/**
+ * Normalizes a category name by trimming and collapsing repeated whitespace.
+ */
+export function normalizeCategoryName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Validates a new or edited category name against existing categories.
+ * Returns null when valid, or a Portuguese validation message otherwise.
+ */
+export function validateCategoryName(
+  rawName: string,
+  existingCategories: Pick<CategoryItem, 'id' | 'name'>[],
+  excludeId?: string
+): string | null {
+  const clean = normalizeCategoryName(rawName);
+  if (clean.length < 2) {
+    return 'Digite um nome de categoria com pelo menos 2 caracteres.';
+  }
+  if (clean.length > 40) {
+    return 'O nome da categoria pode ter no máximo 40 caracteres.';
+  }
+  if (clean.toLowerCase() === 'todas') {
+    return '"Todas" é reservado para o filtro geral da estante.';
+  }
+  const duplicate = existingCategories.some(
+    (cat) =>
+      cat.id !== excludeId &&
+      normalizeCategoryName(cat.name).toLowerCase() === clean.toLowerCase()
+  );
+  if (duplicate) {
+    return `Já existe uma categoria chamada "${clean}".`;
+  }
+  return null;
+}
+
+/**
+ * Checks whether a category can be safely deleted (blocked if any story is linked).
+ */
+export function canDeleteCategory(
+  categoryName: string,
+  stories: Pick<Story, 'category'>[]
+): { allowed: boolean; linkedCount: number } {
+  const linkedCount = stories.filter((s) => s.category === categoryName).length;
+  return {
+    allowed: linkedCount === 0,
+    linkedCount,
+  };
+}
+
+/**
+ * Propagates a category rename across all linked stories so none become orphaned.
+ */
+export function renameCategoryOnStories(
+  stories: Story[],
+  oldName: string,
+  newName: string
+): Story[] {
+  const cleanNew = normalizeCategoryName(newName);
+  return stories.map((story) =>
+    story.category === oldName ? { ...story, category: cleanNew } : story
+  );
 }
 
 /**

@@ -1,10 +1,13 @@
 export type ThemeMode = 'dark' | 'light';
 
-export type StoryCategory =
-  | 'Gibis da Luísa'
-  | 'Inglês'
-  | 'Bíblicas'
-  | 'Matemática';
+export type StoryCategory = string;
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: string;
+}
 
 export type CategoryFilter = 'Todas' | StoryCategory;
 

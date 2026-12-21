@@ -3,18 +3,23 @@ import { Moon, Sun } from 'lucide-react';
 import type {
   AppTab,
   CategoryFilter,
+  CategoryItem,
   PassState,
   Story,
   StoryCategory,
   StudentAccess,
 } from './types/story';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import { storageRepository } from './services/storageRepository';
+import {
+  DEFAULT_CATEGORY_ITEMS,
+  storageService,
+} from './services/storageService';
 import {
   canReadStory,
   createActivatedPass,
   createFreeModePass,
   isAdminUrlActive,
+  renameCategoryOnStories,
 } from './utils/accessRules';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -38,12 +43,15 @@ function ShinoStoryAppShell() {
     useState<CategoryFilter>('Todas');
 
   const [stories, setStories] = useState<Story[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>(
+    DEFAULT_CATEGORY_ITEMS
+  );
   const [loadingStories, setLoadingStories] = useState(true);
   const [passState, setPassState] = useState<PassState>(() =>
-    storageRepository.loadPassState()
+    storageService.loadPassState()
   );
   const [students, setStudents] = useState<StudentAccess[]>(() =>
-    storageRepository.loadStudents()
+    storageService.loadStudents()
   );
 
   const [readingStory, setReadingStory] = useState<Story | null>(null);
@@ -51,9 +59,13 @@ function ShinoStoryAppShell() {
 
   useEffect(() => {
     let active = true;
-    storageRepository.loadStories().then((loaded) => {
+    Promise.all([
+      storageService.loadStories(),
+      storageService.loadCategories(),
+    ]).then(([loadedStories, loadedCategories]) => {
       if (active) {
-        setStories(loaded);
+        setStories(loadedStories);
+        setCategories(loadedCategories);
         setLoadingStories(false);
       }
     });
@@ -111,13 +123,13 @@ function ShinoStoryAppShell() {
   const handleActivatePass = () => {
     const activated = createActivatedPass();
     setPassState(activated);
-    storageRepository.savePassState(activated);
+    storageService.savePassState(activated);
   };
 
   const handleResetToFreeMode = () => {
     const freePass = createFreeModePass();
     setPassState(freePass);
-    storageRepository.savePassState(freePass);
+    storageService.savePassState(freePass);
   };
 
   const handleChooseCategoryFromTab = (category: StoryCategory) => {
@@ -126,7 +138,7 @@ function ShinoStoryAppShell() {
   };
 
   const handleAddPdfStory = async (story: Story, pdfBuffer: ArrayBuffer) => {
-    await storageRepository.savePdfStory(story, pdfBuffer);
+    await storageService.savePdfStory(story, pdfBuffer);
     setStories((prev) => [story, ...prev]);
   };
 
@@ -137,13 +149,42 @@ function ShinoStoryAppShell() {
       ...target,
       accessType: target.accessType === 'gratis' ? 'exclusivo' : 'gratis',
     };
-    await storageRepository.updateStory(updated);
+    await storageService.updateStory(updated);
     setStories((prev) => prev.map((s) => (s.id === storyId ? updated : s)));
   };
 
   const handleDeleteStory = async (storyId: string) => {
-    await storageRepository.deleteStory(storyId);
+    await storageService.deleteStory(storyId);
     setStories((prev) => prev.filter((s) => s.id !== storyId));
+  };
+
+  const handleAddCategory = async (name: string) => {
+    const created = await storageService.addCategory(name);
+    setCategories((prev) => [...prev, created]);
+  };
+
+  const handleRenameCategory = async (categoryId: string, newName: string) => {
+    const result = await storageService.renameCategory(categoryId, newName);
+    if (!result) return;
+    const { updatedCategory, oldName } = result;
+    setCategories((prev) =>
+      prev.map((cat) => (cat.id === categoryId ? updatedCategory : cat))
+    );
+    setStories((prev) =>
+      renameCategoryOnStories(prev, oldName, updatedCategory.name)
+    );
+    setSelectedCategory((prev) =>
+      prev === oldName ? updatedCategory.name : prev
+    );
+  };
+
+  const handleDeleteCategory = async (categoryId: string) => {
+    const target = categories.find((c) => c.id === categoryId);
+    await storageService.deleteCategory(categoryId);
+    setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+    if (target) {
+      setSelectedCategory((prev) => (prev === target.name ? 'Todas' : prev));
+    }
   };
 
   const handleAddStudent = (email: string, acessoAte: string) => {
@@ -156,7 +197,7 @@ function ShinoStoryAppShell() {
     };
     setStudents((prev) => {
       const next = [newRecord, ...prev];
-      storageRepository.saveStudents(next);
+      storageService.saveStudents(next);
       return next;
     });
   };
@@ -166,7 +207,7 @@ function ShinoStoryAppShell() {
       const next = prev.map((st) =>
         st.id === studentId ? { ...st, ativo: !st.ativo } : st
       );
-      storageRepository.saveStudents(next);
+      storageService.saveStudents(next);
       return next;
     });
   };
@@ -174,7 +215,7 @@ function ShinoStoryAppShell() {
   const handleDeleteStudent = (studentId: string) => {
     setStudents((prev) => {
       const next = prev.filter((st) => st.id !== studentId);
-      storageRepository.saveStudents(next);
+      storageService.saveStudents(next);
       return next;
     });
   };
@@ -243,6 +284,7 @@ function ShinoStoryAppShell() {
             {activeTab === 'estante' && (
               <ShelfView
                 stories={stories}
+                categories={categories}
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
                 passState={passState}
@@ -254,6 +296,7 @@ function ShinoStoryAppShell() {
             {activeTab === 'categorias' && (
               <CategoriesView
                 stories={stories}
+                categories={categories}
                 onChooseCategory={handleChooseCategoryFromTab}
               />
             )}
@@ -270,11 +313,15 @@ function ShinoStoryAppShell() {
             {activeTab === 'admin' && (
               <AdminView
                 stories={stories}
+                categories={categories}
                 students={students}
                 onAddPdfStory={handleAddPdfStory}
                 onToggleStoryAccess={handleToggleStoryAccess}
                 onDeleteStory={handleDeleteStory}
                 onPreviewStory={(story) => setReadingStory(story)}
+                onAddCategory={handleAddCategory}
+                onRenameCategory={handleRenameCategory}
+                onDeleteCategory={handleDeleteCategory}
                 onAddStudent={handleAddStudent}
                 onToggleStudentActive={handleToggleStudentActive}
                 onDeleteStudent={handleDeleteStudent}

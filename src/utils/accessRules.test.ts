@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addMonths,
+  canDeleteCategory,
   canReadStory,
   clampPageNumber,
   countStoriesByCategory,
@@ -16,11 +17,14 @@ import {
   isAdminUrlActive,
   isPassCurrentlyActive,
   isValidEmail,
+  normalizeCategoryName,
+  renameCategoryOnStories,
   resolveConfiguredAdminPin,
   validateAdminPin,
+  validateCategoryName,
   validateNewAdminPin,
 } from './accessRules';
-import type { Story } from '../types/story';
+import type { CategoryItem, Story } from '../types/story';
 
 test('addMonths adds 6 months accurately without day overflow', () => {
   const aug31 = new Date(2026, 7, 31); // Aug 31, 2026
@@ -79,11 +83,44 @@ test('filterStoriesByCategory and countStoriesByCategory return accurate subsets
   assert.equal(filterStoriesByCategory(mockStories, 'Inglês').length, 1);
   assert.equal(filterStoriesByCategory(mockStories, 'Matemática').length, 0);
 
-  const counts = countStoriesByCategory(mockStories);
+  const counts = countStoriesByCategory(mockStories, [
+    'Gibis da Luísa',
+    'Inglês',
+    'Bíblicas',
+    'Matemática',
+    'Ciências',
+  ]);
   assert.equal(counts['Gibis da Luísa'], 1);
   assert.equal(counts['Inglês'], 1);
   assert.equal(counts['Bíblicas'], 0);
   assert.equal(counts['Matemática'], 0);
+  assert.equal(counts['Ciências'], 0);
+
+  // Dynamic category validation, deletion guard & rename propagation
+  const cats: CategoryItem[] = [
+    { id: 'c1', name: 'Gibis da Luísa', createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'c2', name: 'Inglês', createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'c3', name: 'Ciências', createdAt: '2026-01-01T00:00:00Z' },
+  ];
+  assert.equal(normalizeCategoryName('  Ciências   Divertidas  '), 'Ciências Divertidas');
+  assert.notEqual(validateCategoryName('a', cats), null);
+  assert.notEqual(validateCategoryName('Todas', cats), null);
+  assert.notEqual(validateCategoryName('inglês', cats), null);
+  assert.equal(validateCategoryName('Inglês', cats, 'c2'), null);
+  assert.equal(validateCategoryName('Ciências Naturais', cats), null);
+
+  assert.deepEqual(canDeleteCategory('Gibis da Luísa', mockStories), {
+    allowed: false,
+    linkedCount: 1,
+  });
+  assert.deepEqual(canDeleteCategory('Ciências', mockStories), {
+    allowed: true,
+    linkedCount: 0,
+  });
+
+  const renamed = renameCategoryOnStories(mockStories, 'Inglês', 'Inglês Kids');
+  assert.equal(renamed[1].category, 'Inglês Kids');
+  assert.equal(renamed[0].category, 'Gibis da Luísa');
 });
 
 test('secret Admin URL detection, VITE_ADMIN_PIN validation, and 1234 rejection work reliably', async () => {
