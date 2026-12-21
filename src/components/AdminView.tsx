@@ -21,16 +21,20 @@ import type {
   StudentAccess,
 } from '../types/story';
 import {
-  DEFAULT_ADMIN_PIN,
   STORY_CATEGORIES,
   formatDateBR,
   getDefaultAccessUntilDate,
   getStudentAccessStatus,
+  hashAdminPin,
   isValidEmail,
+  resolveConfiguredAdminPin,
   validateAdminPin,
+  validateNewAdminPin,
 } from '../utils/accessRules';
 import { extractPdfMetadataAndCover } from '../services/pdfService';
 import { StoryCoverArt } from './StoryCoverArt';
+
+const PERSONAL_PIN_HASH_STORAGE_KEY = 'shino_stories_admin_pin_hash_v1';
 
 interface AdminViewProps {
   stories: Story[];
@@ -42,6 +46,7 @@ interface AdminViewProps {
   onAddStudent: (email: string, acessoAte: string) => void;
   onToggleStudentActive: (studentId: string) => void;
   onDeleteStudent: (studentId: string) => void;
+  onExitAdmin?: () => void;
 }
 
 type AdminSubTab = 'upload' | 'alunos';
@@ -56,9 +61,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onAddStudent,
   onToggleStudentActive,
   onDeleteStudent,
+  onExitAdmin,
 }) => {
+  const configuredEnvPin = resolveConfiguredAdminPin(
+    import.meta.env.VITE_ADMIN_PIN
+  );
+  const [savedPersonalPinHash, setSavedPersonalPinHash] = useState<
+    string | null
+  >(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem(PERSONAL_PIN_HASH_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+
+  const needsFirstRunSetup = !configuredEnvPin && !savedPersonalPinHash;
+
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>('upload');
 
@@ -88,14 +111,51 @@ export const AdminView: React.FC<AdminViewProps> = ({
     message: string;
   } | null>(null);
 
-  const handlePinSubmit = (e: React.FormEvent) => {
+  const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (validateAdminPin(pinInput, DEFAULT_ADMIN_PIN)) {
+    setPinError(null);
+
+    if (needsFirstRunSetup) {
+      const validationMsg = validateNewAdminPin(pinInput);
+      if (validationMsg) {
+        setPinError(validationMsg);
+        return;
+      }
+      if (pinInput.trim() !== confirmPinInput.trim()) {
+        setPinError('Os dois campos de PIN não conferem.');
+        return;
+      }
+      const digest = await hashAdminPin(pinInput);
+      try {
+        window.localStorage.setItem(PERSONAL_PIN_HASH_STORAGE_KEY, digest);
+      } catch {
+        // Ignore storage error
+      }
+      setSavedPersonalPinHash(digest);
       setIsUnlocked(true);
-      setPinError(null);
       setPinInput('');
-    } else {
-      setPinError('PIN incorreto. Tente novamente (PIN padrão: 1234).');
+      setConfirmPinInput('');
+      return;
+    }
+
+    if (configuredEnvPin) {
+      if (validateAdminPin(pinInput, configuredEnvPin)) {
+        setIsUnlocked(true);
+        setPinInput('');
+      } else {
+        setPinError('PIN incorreto. Tente novamente.');
+      }
+      return;
+    }
+
+    if (savedPersonalPinHash) {
+      const candidateHash = await hashAdminPin(pinInput);
+      if (candidateHash === savedPersonalPinHash) {
+        setIsUnlocked(true);
+        setPinInput('');
+      } else {
+        setPinError('PIN incorreto. Tente novamente.');
+      }
     }
   };
 
@@ -226,11 +286,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           <div>
             <h1 className="font-display text-2xl font-bold text-[#022359] dark:text-[#E7F1F9]">
-              Painel Admin Shino School
+              {needsFirstRunSetup
+                ? 'Configurar PIN Administrativo'
+                : 'Painel Admin Shino School'}
             </h1>
             <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75">
-              Digite o PIN administrativo para subir PDFs e gerenciar acessos
-              dos alunos.
+              {needsFirstRunSetup
+                ? 'Defina seu PIN pessoal para proteger o painel (ou configure a variável VITE_ADMIN_PIN).'
+                : 'Digite o PIN administrativo para subir PDFs e gerenciar acessos dos alunos.'}
             </p>
           </div>
 
@@ -240,13 +303,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 htmlFor="admin-pin-input"
                 className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
               >
-                PIN de acesso (padrão: 1234)
+                {needsFirstRunSetup ? 'Novo PIN de acesso' : 'PIN de acesso'}
               </label>
               <input
                 id="admin-pin-input"
                 type="password"
                 inputMode="numeric"
-                maxLength={8}
+                maxLength={16}
                 autoComplete="off"
                 placeholder="••••"
                 value={pinInput}
@@ -257,6 +320,31 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 className="w-full min-h-[48px] rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 px-4 text-center font-mono text-xl tracking-[0.4em] text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
               />
             </div>
+
+            {needsFirstRunSetup && (
+              <div className="text-left">
+                <label
+                  htmlFor="admin-pin-confirm"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                >
+                  Confirmar PIN de acesso
+                </label>
+                <input
+                  id="admin-pin-confirm"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={16}
+                  autoComplete="off"
+                  placeholder="••••"
+                  value={confirmPinInput}
+                  onChange={(e) => {
+                    setConfirmPinInput(e.target.value);
+                    setPinError(null);
+                  }}
+                  className="w-full min-h-[48px] rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 px-4 text-center font-mono text-xl tracking-[0.4em] text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                />
+              </div>
+            )}
 
             {pinError && (
               <p
@@ -273,8 +361,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
               className="w-full min-h-[48px] rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-base flex items-center justify-center gap-2 shadow-md transition-all"
             >
               <Lock className="w-4 h-4" />
-              Entrar no Painel Admin
+              {needsFirstRunSetup
+                ? 'Salvar PIN e Entrar'
+                : 'Entrar no Painel Admin'}
             </button>
+
+            {onExitAdmin && (
+              <button
+                type="button"
+                onClick={onExitAdmin}
+                className="w-full min-h-[40px] rounded-xl text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 hover:text-[#005EB2] dark:hover:text-[#FBD705] transition-colors"
+              >
+                Voltar para a Estante
+              </button>
+            )}
           </form>
         </div>
       </div>

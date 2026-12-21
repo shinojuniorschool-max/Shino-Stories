@@ -183,8 +183,8 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
               Novas histórias chegando nesta categoria!
             </h3>
             <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75 max-w-sm mx-auto">
-              Ainda não há gibis cadastrados em {selectedCategory}. Você pode
-              enviar PDFs no painel Admin ou explorar todas as histórias.
+              Em breve novas aventuras educativas em {selectedCategory} estarão
+              por aqui! Explore todas as histórias disponíveis na estante.
             </p>
             <button
               type="button"

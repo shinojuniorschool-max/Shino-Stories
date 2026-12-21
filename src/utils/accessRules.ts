@@ -5,7 +5,7 @@ import type {
   StudentAccess,
 } from '../types/story';
 
-export const DEFAULT_ADMIN_PIN = '1234';
+export const FORBIDDEN_ADMIN_PINS = new Set(['1234', '0000', '1111']);
 export const PASS_PRICE_BRL = 29.9;
 export const PASS_DURATION_MONTHS = 6;
 
@@ -147,13 +147,73 @@ export function countStoriesByCategory(
 }
 
 /**
- * Validates the Admin panel PIN.
+ * Checks whether the current URL activates the hidden Admin panel (#admin or ?admin=1).
+ */
+export function isAdminUrlActive(search: string, hash: string): boolean {
+  const normalizedHash = hash.trim().toLowerCase();
+  if (normalizedHash === '#admin') return true;
+  const params = new URLSearchParams(search);
+  return params.get('admin') === '1';
+}
+
+/**
+ * Resolves the configured VITE_ADMIN_PIN, rejecting empty or forbidden default PINs.
+ */
+export function resolveConfiguredAdminPin(
+  envPin: string | null | undefined
+): string | null {
+  const trimmed = (envPin ?? '').trim();
+  if (trimmed.length < 4) return null;
+  if (FORBIDDEN_ADMIN_PINS.has(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * Validates a newly chosen personal Admin PIN during first-run setup.
+ * Returns null if valid, or a Portuguese error message if invalid.
+ */
+export function validateNewAdminPin(pin: string): string | null {
+  const trimmed = pin.trim();
+  if (trimmed.length < 4) {
+    return 'O PIN deve ter pelo menos 4 caracteres.';
+  }
+  if (trimmed.length > 16) {
+    return 'O PIN deve ter no máximo 16 caracteres.';
+  }
+  if (FORBIDDEN_ADMIN_PINS.has(trimmed)) {
+    return 'Escolha um PIN mais seguro (não utilize sequências simples).';
+  }
+  return null;
+}
+
+/**
+ * Validates the Admin panel PIN against an explicit configured PIN (never defaults to 1234).
  */
 export function validateAdminPin(
   inputPin: string,
-  expectedPin: string = DEFAULT_ADMIN_PIN
+  expectedPin: string | null | undefined
 ): boolean {
-  return inputPin.trim() === expectedPin;
+  const cleanExpected = resolveConfiguredAdminPin(expectedPin);
+  if (!cleanExpected) return false;
+  const cleanInput = inputPin.trim();
+  if (cleanInput.length !== cleanExpected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < cleanExpected.length; i++) {
+    diff |= cleanInput.charCodeAt(i) ^ cleanExpected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Computes a salted SHA-256 hex digest for storing a personal fallback PIN without plaintext.
+ */
+export async function hashAdminPin(pin: string): Promise<string> {
+  const normalized = `shino-stories-admin-v1:${pin.trim()}`;
+  const bytes = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 /**

@@ -12,9 +12,13 @@ import {
   generateDemoPixCopyPaste,
   getDefaultAccessUntilDate,
   getStudentAccessStatus,
+  hashAdminPin,
+  isAdminUrlActive,
   isPassCurrentlyActive,
   isValidEmail,
+  resolveConfiguredAdminPin,
   validateAdminPin,
+  validateNewAdminPin,
 } from './accessRules';
 import type { Story } from '../types/story';
 
@@ -82,10 +86,37 @@ test('filterStoriesByCategory and countStoriesByCategory return accurate subsets
   assert.equal(counts['Matemática'], 0);
 });
 
-test('validateAdminPin, formatDateBR, email validation, and student access status work reliably', () => {
-  assert.equal(validateAdminPin('1234'), true);
-  assert.equal(validateAdminPin(' 1234 '), true);
-  assert.equal(validateAdminPin('9999'), false);
+test('secret Admin URL detection, VITE_ADMIN_PIN validation, and 1234 rejection work reliably', async () => {
+  // Secret URL detection (#admin or ?admin=1)
+  assert.equal(isAdminUrlActive('', ''), false);
+  assert.equal(isAdminUrlActive('?admin=0', ''), false);
+  assert.equal(isAdminUrlActive('', '#other'), false);
+  assert.equal(isAdminUrlActive('', '#admin'), true);
+  assert.equal(isAdminUrlActive('', '#ADMIN'), true);
+  assert.equal(isAdminUrlActive('?admin=1', ''), true);
+  assert.equal(isAdminUrlActive('?foo=bar&admin=1', ''), true);
+
+  // Forbidden default PIN 1234 is always rejected
+  assert.equal(resolveConfiguredAdminPin('1234'), null);
+  assert.equal(resolveConfiguredAdminPin(''), null);
+  assert.equal(resolveConfiguredAdminPin('8472'), '8472');
+
+  assert.equal(validateAdminPin('1234', '1234'), false);
+  assert.equal(validateAdminPin('1234', undefined), false);
+  assert.equal(validateAdminPin('8472', '8472'), true);
+  assert.equal(validateAdminPin(' 8472 ', '8472'), true);
+  assert.equal(validateAdminPin('9999', '8472'), false);
+
+  assert.notEqual(validateNewAdminPin('1234'), null);
+  assert.notEqual(validateNewAdminPin('12'), null);
+  assert.equal(validateNewAdminPin('7592'), null);
+
+  const h1 = await hashAdminPin('7592');
+  const h2 = await hashAdminPin('7592');
+  const h3 = await hashAdminPin('1234');
+  assert.equal(h1, h2);
+  assert.notEqual(h1, h3);
+  assert.equal(h1.length, 64);
 
   assert.equal(formatDateBR('2027-06-19'), '19/06/2027');
   assert.equal(getDefaultAccessUntilDate(new Date(2026, 0, 15), 6), '2026-07-15');

@@ -14,10 +14,11 @@ import {
   canReadStory,
   createActivatedPass,
   createFreeModePass,
+  isAdminUrlActive,
 } from './utils/accessRules';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { BottomNav } from './components/BottomNav';
+import { BottomNav, type PublicTab } from './components/BottomNav';
 import { ShelfView } from './components/ShelfView';
 import { CategoriesView } from './components/CategoriesView';
 import { PassView } from './components/PassView';
@@ -27,7 +28,12 @@ import { StoryReader } from './components/StoryReader';
 
 function ShinoStoryAppShell() {
   const { isDark, toggleTheme } = useTheme();
-  const [activeTab, setActiveTab] = useState<AppTab>('estante');
+  const [activeTab, setActiveTab] = useState<AppTab>(() =>
+    typeof window !== 'undefined' &&
+    isAdminUrlActive(window.location.search, window.location.hash)
+      ? 'admin'
+      : 'estante'
+  );
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilter>('Todas');
 
@@ -55,6 +61,44 @@ function ShinoStoryAppShell() {
       active = false;
     };
   }, []);
+
+  // Listen for secret #admin or ?admin=1 URL changes
+  useEffect(() => {
+    const syncAdminRoute = () => {
+      if (isAdminUrlActive(window.location.search, window.location.hash)) {
+        setActiveTab('admin');
+      } else {
+        setActiveTab((prev) => (prev === 'admin' ? 'estante' : prev));
+      }
+    };
+
+    window.addEventListener('hashchange', syncAdminRoute);
+    window.addEventListener('popstate', syncAdminRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncAdminRoute);
+      window.removeEventListener('popstate', syncAdminRoute);
+    };
+  }, []);
+
+  const clearAdminUrlIfPresent = () => {
+    if (
+      typeof window === 'undefined' ||
+      !isAdminUrlActive(window.location.search, window.location.hash)
+    ) {
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete('admin');
+    if (url.hash.toLowerCase() === '#admin') {
+      url.hash = '';
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  };
+
+  const handleSelectPublicTab = (tab: PublicTab) => {
+    clearAdminUrlIfPresent();
+    setActiveTab(tab);
+  };
 
   const handleOpenStory = (story: Story) => {
     if (canReadStory(story, passState)) {
@@ -143,7 +187,7 @@ function ShinoStoryAppShell() {
           <button
             type="button"
             onClick={() => {
-              setActiveTab('estante');
+              handleSelectPublicTab('estante');
               setSelectedCategory('Todas');
             }}
             aria-label="Shino Stories — voltar para o início da Estante"
@@ -234,14 +278,15 @@ function ShinoStoryAppShell() {
                 onAddStudent={handleAddStudent}
                 onToggleStudentActive={handleToggleStudentActive}
                 onDeleteStudent={handleDeleteStudent}
+                onExitAdmin={() => handleSelectPublicTab('estante')}
               />
             )}
           </>
         )}
       </main>
 
-      {/* 4-Tab Bottom Navigation Bar */}
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+      {/* 3-Tab Bottom Navigation Bar (Estante, Categorias, Passe Pix) */}
+      <BottomNav activeTab={activeTab} onSelectTab={handleSelectPublicTab} />
 
       {/* Locked Exclusive Story Modal */}
       <LockedStoryModal

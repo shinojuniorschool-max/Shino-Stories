@@ -1,21 +1,22 @@
 import React from 'react';
-import { BookOpen, Grid2X2, QrCode, Shield } from 'lucide-react';
+import { BookOpen, Grid2X2, QrCode } from 'lucide-react';
 import type { AppTab } from '../types/story';
+
+export type PublicTab = Exclude<AppTab, 'admin'>;
 
 interface BottomNavProps {
   activeTab: AppTab;
-  onSelectTab: (tab: AppTab) => void;
+  onSelectTab: (tab: PublicTab) => void;
 }
 
 const NAV_ITEMS: {
-  id: AppTab;
+  id: PublicTab;
   label: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
   { id: 'estante', label: 'Estante', icon: BookOpen },
   { id: 'categorias', label: 'Categorias', icon: Grid2X2 },
   { id: 'passe', label: 'Passe Pix', icon: QrCode },
-  { id: 'admin', label: 'Admin', icon: Shield },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -27,7 +28,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       aria-label="Navegação principal"
       className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#011536]/95 backdrop-blur-md border-t border-[#C4DCF2] dark:border-[#005EB2]/50 pb-safe"
     >
-      <div className="max-w-3xl mx-auto grid grid-cols-4 h-[60px] px-1">
+      <div className="max-w-3xl mx-auto grid grid-cols-3 h-[60px] px-1">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
