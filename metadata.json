@@ -1,0 +1,6 @@
+{
+  "name": "Shino Story — Biblioteca Digital Infantil",
+  "description": "Biblioteca digital infantil de gibis e historinhas educativas da Shino School — Improve your life! Para crianças de 5 a 10 anos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
