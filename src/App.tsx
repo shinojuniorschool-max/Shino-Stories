@@ -285,10 +285,10 @@ function ShinoStoryAppShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] transition-colors duration-200">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden box-border flex flex-col bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] transition-colors duration-200">
       {/* Compact Sticky Mobile-First Top App Bar */}
-      <header className="sticky top-0 z-30 h-[58px] bg-white/95 dark:bg-[#011536]/95 backdrop-blur-md border-b border-[#C4DCF2] dark:border-[#005EB2]/50">
-        <div className="max-w-6xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 h-[58px] w-full max-w-full overflow-x-hidden bg-white/95 dark:bg-[#011536]/95 backdrop-blur-md border-b border-[#C4DCF2] dark:border-[#005EB2]/50">
+        <div className="w-full max-w-6xl mx-auto h-full px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3 box-border">
           <button
             type="button"
             onClick={() => {
@@ -296,7 +296,7 @@ function ShinoStoryAppShell() {
               setSelectedCategory('Todas');
             }}
             aria-label="Shino Stories — voltar para o início da Estante"
-            className="text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FBD705] rounded-xl shrink-0"
+            className="text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FBD705] rounded-xl min-w-0 shrink"
           >
             <BrandLogo />
           </button>
@@ -304,7 +304,7 @@ function ShinoStoryAppShell() {
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton />
 
-            {/* Top Bar Login / My Account Button (visible on mobile & desktop) */}
+            {/* Top Bar Login / My Account Button (compact on mobile <640px, full label on desktop) */}
             <button
               type="button"
               onClick={() => setAccountModalOpen(true)}
@@ -313,7 +313,8 @@ function ShinoStoryAppShell() {
                   ? `Minha Conta (${studentSession.name || studentSession.email})`
                   : 'Entrar com e-mail de aluno'
               }
-              className={`min-h-[42px] px-2.5 sm:px-3.5 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-95 transition-all ${
+              title={studentSession ? 'Minha Conta' : 'Entrar'}
+              className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-3.5 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap active:scale-95 transition-all shrink-0 ${
                 studentSession
                   ? 'bg-[#FBD705] text-[#022359] shadow-xs hover:bg-[#ffe135]'
                   : 'bg-[#005EB2] text-white hover:bg-[#004c91] shadow-xs'
@@ -322,12 +323,15 @@ function ShinoStoryAppShell() {
               {studentSession ? (
                 <>
                   <UserCheck className="w-4 h-4 shrink-0" />
-                  <span>Minha Conta</span>
+                  <span className="hidden min-[360px]:inline sm:hidden">
+                    Conta
+                  </span>
+                  <span className="hidden sm:inline">Minha Conta</span>
                 </>
               ) : (
                 <>
                   <LogIn className="w-4 h-4 shrink-0" />
-                  <span>Entrar</span>
+                  <span className="hidden min-[360px]:inline">Entrar</span>
                 </>
               )}
             </button>
@@ -344,16 +348,16 @@ function ShinoStoryAppShell() {
               title={
                 isDark ? 'Mudar para Modo Claro' : 'Mudar para Modo Escuro'
               }
-              className="min-h-[42px] min-w-[42px] px-2 sm:px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#FBD705] inline-flex items-center justify-center gap-1.5 font-bold text-xs hover:border-[#005EB2] dark:hover:border-[#FBD705] active:scale-95 transition-all"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] px-2 sm:px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#FBD705] inline-flex items-center justify-center gap-1.5 font-bold text-xs hover:border-[#005EB2] dark:hover:border-[#FBD705] active:scale-95 transition-all shrink-0"
             >
               {isDark ? (
                 <>
-                  <Sun className="w-5 h-5" />
+                  <Sun className="w-4 h-4 sm:w-5 sm:h-5" />
                   <span className="hidden md:inline">Claro</span>
                 </>
               ) : (
                 <>
-                  <Moon className="w-5 h-5 text-[#005EB2]" />
+                  <Moon className="w-4 h-4 sm:w-5 sm:h-5 text-[#005EB2]" />
                   <span className="hidden md:inline text-[#022359]">
                     Escuro
                   </span>
@@ -365,7 +369,7 @@ function ShinoStoryAppShell() {
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-24">
+      <main className="flex-1 w-full max-w-6xl mx-auto overflow-x-hidden box-border px-3 sm:px-6 pt-5 pb-24">
         {loadingLibrary ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pt-4">
             {[1, 2, 3, 4].map((i) => (

@@ -63,11 +63,11 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
     stories.find((s) => s.accessType === 'gratis') ?? stories[0] ?? null;
 
   return (
-    <div className="space-y-5 pb-8">
+    <div className="w-full max-w-full min-w-0 box-border space-y-5 pb-8">
       {/* Status Bar: Modo Gratuito, Conta do Aluno ou Passe Ativo • 6 Meses */}
       <section
         aria-label="Status do acesso"
-        className={`rounded-2xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 transition-colors ${
+        className={`w-full max-w-full box-border rounded-2xl px-3.5 sm:px-4 py-3 border flex flex-wrap items-center justify-between gap-3 transition-colors ${
           fullAccess
             ? 'bg-white dark:bg-[#011536] border-[#FBD705] shadow-sm'
             : 'bg-white dark:bg-[#011536] border-[#C4DCF2] dark:border-[#005EB2]/50'
@@ -131,17 +131,17 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
       {featuredStory && (
         <section
           aria-label="História em destaque"
-          className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#005EB2] via-[#022359] to-[#011536] border border-[#005EB2]/60 text-white shadow-lg"
+          className="relative w-full max-w-full box-border overflow-hidden rounded-3xl bg-gradient-to-br from-[#005EB2] via-[#022359] to-[#011536] border border-[#005EB2]/60 text-white shadow-lg"
         >
-          <div className="p-4 sm:p-5 lg:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="space-y-2.5 max-w-xl">
+          <div className="p-4 sm:p-5 lg:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 min-w-0">
+            <div className="space-y-2.5 max-w-xl min-w-0 w-full">
               <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4 shrink-0" />
                 {featuredStory.accessType === 'gratis'
                   ? 'Nova História • Grátis'
                   : 'Destaque da Estante'}
               </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight text-white [text-wrap:balance]">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight text-white [text-wrap:balance] break-words">
                 {featuredStory.title}
               </h1>
               <p className="text-sm sm:text-base text-[#E7F1F9]/90 leading-relaxed">
@@ -152,7 +152,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenStory(featuredStory)}
-                  className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-sm sm:text-base inline-flex items-center gap-2 shadow-md transition-all whitespace-nowrap"
+                  className="min-h-[46px] px-5 sm:px-6 py-2.5 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-sm sm:text-base inline-flex items-center gap-2 shadow-md transition-all whitespace-nowrap"
                 >
                   <BookOpen className="w-5 h-5" />
                   {featuredStory.accessType === 'gratis'
@@ -180,10 +180,13 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         </section>
       )}
 
-      {/* Interactive Category Filter Row */}
+      {/* Interactive Category Filter Row (horizontal scroll isolated inside this container) */}
       {categories.length > 0 && (
-        <section aria-label="Filtrar histórias por categoria">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        <section
+          aria-label="Filtrar histórias por categoria"
+          className="w-full max-w-full min-w-0 box-border overflow-hidden"
+        >
+          <div className="flex items-center gap-2 w-full max-w-full overflow-x-auto overscroll-x-contain no-scrollbar pb-1">
             {categoryFilters.map((category) => {
               const isActive = selectedCategory === category;
               return (
@@ -207,7 +210,10 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
       )}
 
       {/* Bookshelf Grid (3:4 Vertical Covers) */}
-      <section aria-label="Estante de gibis e historinhas">
+      <section
+        aria-label="Estante de gibis e historinhas"
+        className="w-full max-w-full min-w-0 box-border"
+      >
         <div className="flex items-baseline justify-between gap-2 mb-4">
           <h2 className="font-display text-xl sm:text-2xl font-bold text-[#022359] dark:text-[#E7F1F9]">
             {selectedCategory === 'Todas'
@@ -271,7 +277,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5 w-full max-w-full box-border">
             {filteredStories.map((story) => {
               const unlocked = canReadStory(
                 story,

@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { cleanExtractedPdfText } from '../utils/speechHelpers';
 
 // Configure local bundled worker for offline/iframe reliability
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -165,4 +166,19 @@ export async function renderPdfPageToCanvas(
 
   await renderTask.promise;
   return renderTask;
+}
+
+/**
+ * Extracts readable text from a PDF page via pdf.js `getTextContent()` for Web Speech API narration.
+ * Returns an empty string if the page is image-only (no selectable text).
+ */
+export async function extractPdfPageText(
+  pdf: pdfjsLib.PDFDocumentProxy,
+  pageNumber: number
+): Promise<string> {
+  const page = await pdf.getPage(pageNumber);
+  const textContent = await page.getTextContent();
+  return cleanExtractedPdfText(
+    textContent.items as readonly { str?: string; hasEOL?: boolean }[]
+  );
 }

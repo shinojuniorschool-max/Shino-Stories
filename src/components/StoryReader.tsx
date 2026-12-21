@@ -10,20 +10,46 @@ import {
   X,
   Loader2,
   AlertCircle,
+  Volume2,
+  VolumeX,
+  Pause,
+  Play,
+  Square,
+  Globe,
+  Gauge,
 } from 'lucide-react';
 import type { Story } from '../types/story';
 import { useTheme } from '../context/ThemeContext';
 import {
   closePdfDocument,
+  extractPdfPageText,
   openPdfDocumentFromUrl,
   renderPdfPageToCanvas,
 } from '../services/pdfService';
 import { clampPageNumber, isSafeMediaUrl } from '../utils/accessRules';
+import {
+  getDefaultSpeechLangForCategory,
+  selectBestVoice,
+  splitTextIntoSpeechChunks,
+  type SpeechLang,
+  type SpeechRate,
+} from '../utils/speechHelpers';
+import {
+  loadPageTurnSoundPreference,
+  playPageTurnSound,
+  savePageTurnSoundPreference,
+  unlockPageTurnAudio,
+} from '../utils/pageTurnSound';
 
 interface StoryReaderProps {
   story: Story;
   onClose: () => void;
 }
+
+type SpeechStatus = 'idle' | 'extracting' | 'playing' | 'paused';
+
+const ILLUSTRATED_PAGE_NOTICE =
+  'Esta página é ilustrada e não possui texto automático para narração';
 
 export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   const { isDark, toggleTheme } = useTheme();
@@ -39,15 +65,243 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   const [renderingPage, setRenderingPage] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
+  // Read-aloud (Web Speech API) state
+  const [speechLang, setSpeechLang] = useState<SpeechLang>(() =>
+    getDefaultSpeechLangForCategory(story.category)
+  );
+  const [speechRate, setSpeechRate] = useState<SpeechRate>(0.85);
+  const [speechStatus, setSpeechStatus] = useState<SpeechStatus>('idle');
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
+  const [availableVoices, setAvailableVoices] = useState<
+    SpeechSynthesisVoice[]
+  >([]);
+
+  // Subtle paper-flip sound effect preference (enabled by default, persisted in localStorage)
+  const [pageTurnSoundEnabled, setPageTurnSoundEnabled] = useState<boolean>(() =>
+    loadPageTurnSoundPreference()
+  );
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
+
+  // Track active narration run to ignore stale async callbacks on page flip/close
+  const speechRunIdRef = useRef(0);
+  const pageTextCacheRef = useRef<Map<number, string>>(new Map());
 
   // Touch swipe tracking
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(
     null
   );
   const hideControlsTimerRef = useRef<number | null>(null);
+
+  const isSpeechSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
+
+  // Load available SpeechSynthesis voices (including async Chrome voiceschanged)
+  useEffect(() => {
+    if (!isSpeechSupported) return;
+    const synth = window.speechSynthesis;
+    const syncVoices = () => {
+      try {
+        const list = synth.getVoices();
+        if (list.length > 0) {
+          setAvailableVoices(list);
+        }
+      } catch {
+        // Ignore voice enumeration errors
+      }
+    };
+    syncVoices();
+    synth.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      synth.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, [isSpeechSupported]);
+
+  // Reset default speech language if a different story is opened
+  useEffect(() => {
+    setSpeechLang(getDefaultSpeechLangForCategory(story.category));
+    pageTextCacheRef.current.clear();
+  }, [story.id, story.category]);
+
+  const stopSpeech = useCallback((clearNotice = true) => {
+    speechRunIdRef.current += 1;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
+    }
+    setSpeechStatus('idle');
+    if (clearNotice) {
+      setSpeechNotice(null);
+    }
+  }, []);
+
+  // Always stop narration when closing/unmounting the reader
+  useEffect(() => {
+    return () => {
+      stopSpeech(true);
+    };
+  }, [stopSpeech]);
+
+  // Automatically interrupt narration whenever the user flips pages
+  useEffect(() => {
+    stopSpeech(true);
+  }, [currentPage, stopSpeech]);
+
+  const startNarration = useCallback(
+    async (overrideLang?: SpeechLang, overrideRate?: SpeechRate) => {
+      const targetLang = overrideLang ?? speechLang;
+      const targetRate = overrideRate ?? speechRate;
+
+      if (!isSpeechSupported) {
+        setSpeechNotice(
+          'Seu navegador não oferece suporte à leitura em voz alta.'
+        );
+        return;
+      }
+
+      if (!pdfDoc) {
+        return;
+      }
+
+      const runId = ++speechRunIdRef.current;
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
+      setSpeechNotice(null);
+      setSpeechStatus('extracting');
+
+      let pageText = pageTextCacheRef.current.get(currentPage);
+      if (pageText === undefined) {
+        try {
+          pageText = await extractPdfPageText(pdfDoc, currentPage);
+          pageTextCacheRef.current.set(currentPage, pageText);
+        } catch {
+          pageText = '';
+        }
+      }
+
+      // Abort if user turned page, closed reader, or pressed Stop during extraction
+      if (runId !== speechRunIdRef.current) return;
+
+      if (!pageText) {
+        setSpeechStatus('idle');
+        setSpeechNotice(ILLUSTRATED_PAGE_NOTICE);
+        return;
+      }
+
+      const chunks = splitTextIntoSpeechChunks(pageText, 220);
+      if (chunks.length === 0) {
+        setSpeechStatus('idle');
+        setSpeechNotice(ILLUSTRATED_PAGE_NOTICE);
+        return;
+      }
+
+      const synth = window.speechSynthesis;
+      const voicesNow =
+        availableVoices.length > 0 ? availableVoices : synth.getVoices();
+      const chosenVoice = selectBestVoice(voicesNow, targetLang);
+
+      setSpeechStatus('playing');
+
+      const speakChunkAt = (index: number) => {
+        if (runId !== speechRunIdRef.current) return;
+        if (index >= chunks.length) {
+          setSpeechStatus('idle');
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(chunks[index]);
+        utterance.lang = targetLang;
+        utterance.rate = targetRate;
+        utterance.pitch = 1.03;
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+        }
+
+        utterance.onend = () => {
+          if (runId !== speechRunIdRef.current) return;
+          speakChunkAt(index + 1);
+        };
+
+        utterance.onerror = (event) => {
+          if (runId !== speechRunIdRef.current) return;
+          const errCode = (event as SpeechSynthesisErrorEvent).error;
+          if (errCode === 'canceled' || errCode === 'interrupted') {
+            return;
+          }
+          setSpeechStatus('idle');
+        };
+
+        synth.speak(utterance);
+      };
+
+      speakChunkAt(0);
+    },
+    [availableVoices, currentPage, isSpeechSupported, pdfDoc, speechLang, speechRate]
+  );
+
+  const handleTogglePlayPause = useCallback(() => {
+    if (!isSpeechSupported) {
+      setSpeechNotice(
+        'Seu navegador não oferece suporte à leitura em voz alta.'
+      );
+      return;
+    }
+
+    if (speechStatus === 'idle') {
+      void startNarration();
+      return;
+    }
+
+    if (speechStatus === 'playing') {
+      try {
+        window.speechSynthesis.pause();
+        setSpeechStatus('paused');
+      } catch {
+        stopSpeech(true);
+      }
+      return;
+    }
+
+    if (speechStatus === 'paused') {
+      try {
+        window.speechSynthesis.resume();
+        setSpeechStatus('playing');
+      } catch {
+        void startNarration();
+      }
+    }
+  }, [isSpeechSupported, speechStatus, startNarration, stopSpeech]);
+
+  const handleToggleSpeechLang = useCallback(() => {
+    const nextLang: SpeechLang = speechLang === 'pt-BR' ? 'en-US' : 'pt-BR';
+    setSpeechLang(nextLang);
+    if (speechStatus === 'playing' || speechStatus === 'paused') {
+      void startNarration(nextLang, speechRate);
+    }
+  }, [speechLang, speechRate, speechStatus, startNarration]);
+
+  const handleToggleSpeechRate = useCallback(() => {
+    const nextRate: SpeechRate = speechRate === 0.85 ? 1.0 : 0.85;
+    setSpeechRate(nextRate);
+    if (speechStatus === 'playing' || speechStatus === 'paused') {
+      void startNarration(speechLang, nextRate);
+    }
+  }, [speechLang, speechRate, speechStatus, startNarration]);
+
+  const handleCloseReader = useCallback(() => {
+    stopSpeech(true);
+    onClose();
+  }, [onClose, stopSpeech]);
 
   // Load PDF from Supabase Storage public URL
   useEffect(() => {
@@ -59,7 +313,9 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
       setPdfError(null);
       try {
         if (!isSafeMediaUrl(story.pdfUrl)) {
-          throw new Error('Link do arquivo PDF não encontrado para esta história.');
+          throw new Error(
+            'Link do arquivo PDF não encontrado para esta história.'
+          );
         }
         openedDoc = await openPdfDocumentFromUrl(story.pdfUrl);
         if (cancelled) {
@@ -118,8 +374,8 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     try {
       const rect = stageRef.current.getBoundingClientRect();
       const pad = isFullscreen ? 12 : 24;
-      const maxWidth = Math.max(260, rect.width - pad);
-      const maxHeight = Math.max(320, rect.height - pad);
+      const maxWidth = Math.max(240, rect.width - pad);
+      const maxHeight = Math.max(280, rect.height - pad);
       const task = await renderPdfPageToCanvas(
         pdfDoc,
         currentPage,
@@ -154,14 +410,31 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     return () => window.removeEventListener('resize', handleResize);
   }, [renderCurrentPdfPage]);
 
+  const togglePageTurnSound = useCallback(() => {
+    setPageTurnSoundEnabled((prev) => {
+      const next = !prev;
+      savePageTurnSoundPreference(next);
+      if (next) {
+        unlockPageTurnAudio();
+        playPageTurnSound('next');
+      }
+      return next;
+    });
+  }, []);
+
   const goToPage = useCallback(
     (target: number) => {
       const next = clampPageNumber(target, totalPages);
       if (next === currentPage) return;
-      setTurnDirection(next > currentPage ? 'next' : 'prev');
+      const direction = next > currentPage ? 'next' : 'prev';
+      stopSpeech(true);
+      if (pageTurnSoundEnabled) {
+        playPageTurnSound(direction);
+      }
+      setTurnDirection(direction);
       setCurrentPage(next);
     },
-    [currentPage, totalPages]
+    [currentPage, pageTurnSoundEnabled, stopSpeech, totalPages]
   );
 
   const goNext = useCallback(() => {
@@ -176,7 +449,10 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     setIsFullscreen(true);
     setShowFullscreenControls(false);
     try {
-      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      if (
+        document.documentElement.requestFullscreen &&
+        !document.fullscreenElement
+      ) {
         await document.documentElement.requestFullscreen();
       }
     } catch {
@@ -222,15 +498,15 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         if (isFullscreen) {
           exitFullscreen();
         } else {
-          onClose();
+          handleCloseReader();
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goNext, goPrev, isFullscreen, onClose]);
+  }, [goNext, goPrev, isFullscreen, handleCloseReader]);
 
-  // Auto-hide fullscreen floating exit button after 4 seconds
+  // Auto-hide fullscreen floating exit button after 4.5 seconds
   const revealFullscreenControls = () => {
     setShowFullscreenControls((prev) => {
       const next = !prev;
@@ -276,7 +552,6 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
 
-    // Horizontal swipe gesture
     if (absX > 42 && absX > absY * 1.15) {
       if (dx < 0) {
         goNext();
@@ -286,7 +561,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     }
   };
 
-  // Stage tap handler: left edge = prev, right edge = next, center = toggle fullscreen exit button
+  // Stage tap handler: left edge = prev, right edge = next, center = toggle fullscreen controls
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.closest('button')) return;
@@ -303,6 +578,12 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     }
   };
 
+  const showStopButton =
+    speechStatus === 'playing' ||
+    speechStatus === 'paused' ||
+    speechStatus === 'extracting' ||
+    Boolean(speechNotice);
+
   return (
     <div
       role="dialog"
@@ -310,18 +591,18 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
       aria-label={`Leitor da história ${story.title}`}
       data-testid="story-reader"
       data-fullscreen={isFullscreen ? 'true' : 'false'}
-      className="fixed inset-0 z-50 flex flex-col bg-[#E7F1F9] dark:bg-[#011536] text-[#022359] dark:text-[#E7F1F9] transition-colors"
+      className="fixed inset-0 z-50 w-full max-w-full overflow-x-hidden flex flex-col bg-[#E7F1F9] dark:bg-[#011536] text-[#022359] dark:text-[#E7F1F9] transition-colors"
     >
       {/* Minimal Top Bar (hidden in Fullscreen mode) */}
       {!isFullscreen && (
-        <header className="shrink-0 h-14 px-3 sm:px-5 bg-white dark:bg-[#011536] border-b border-[#C4DCF2] dark:border-[#005EB2]/45 flex items-center justify-between gap-2">
+        <header className="shrink-0 h-14 px-2.5 sm:px-5 bg-white dark:bg-[#011536] border-b border-[#C4DCF2] dark:border-[#005EB2]/45 flex items-center justify-between gap-1.5 sm:gap-2 w-full max-w-full box-border">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseReader}
             aria-label="Fechar leitor"
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#022359] transition-colors shrink-0"
+            className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#022359] transition-colors shrink-0"
           >
-            <X className="w-6 h-6" />
+            <X className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
 
           <div className="min-w-0 text-center flex-1">
@@ -336,19 +617,76 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             </p>
           </div>
 
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={togglePageTurnSound}
+              data-testid="reader-page-sound-toggle"
+              aria-pressed={pageTurnSoundEnabled}
+              aria-label={
+                pageTurnSoundEnabled
+                  ? 'Desativar som de virar página'
+                  : 'Ativar som de virar página'
+              }
+              title={
+                pageTurnSoundEnabled
+                  ? 'Som de virar página ativado (clique para silenciar)'
+                  : 'Som de virar página silenciado (clique para ativar)'
+              }
+              className={`min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center border hover:scale-105 active:scale-95 transition-all shrink-0 ${
+                pageTurnSoundEnabled
+                  ? 'bg-[#E7F1F9] dark:bg-[#022359] text-[#005EB2] dark:text-[#E7F1F9] border-[#C4DCF2] dark:border-[#005EB2]/50'
+                  : 'bg-[#E7F1F9]/60 dark:bg-[#022359]/60 text-[#022359]/45 dark:text-[#E7F1F9]/45 border-[#C4DCF2]/70 dark:border-[#005EB2]/30'
+              }`}
+            >
+              {pageTurnSoundEnabled ? (
+                <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
+              ) : (
+                <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                isDark
+                  ? 'Alternar leitor para Modo Claro'
+                  : 'Alternar leitor para Modo Escuro'
+              }
+              className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#FBD705] border border-[#C4DCF2] dark:border-[#005EB2]/50 hover:scale-105 active:scale-95 transition-all shrink-0"
+            >
+              {isDark ? (
+                <Sun className="w-4 h-4 sm:w-5 sm:h-5" />
+              ) : (
+                <Moon className="w-4 h-4 sm:w-5 sm:h-5" />
+              )}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Friendly Read-Aloud Notice Banner (e.g., Image-Only PDF Page) */}
+      {speechNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="speech-notice"
+          className="shrink-0 bg-[#FBD705] text-[#022359] px-3 sm:px-5 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm font-bold shadow-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Volume2 className="w-4 h-4 shrink-0" />
+            <span className="leading-snug">{speechNotice}</span>
+          </div>
           <button
             type="button"
-            onClick={toggleTheme}
-            aria-label={
-              isDark
-                ? 'Alternar leitor para Modo Claro'
-                : 'Alternar leitor para Modo Escuro'
-            }
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#FBD705] border border-[#C4DCF2] dark:border-[#005EB2]/50 hover:scale-105 active:scale-95 transition-all shrink-0"
+            onClick={() => stopSpeech(true)}
+            aria-label="Fechar aviso de narração"
+            className="min-h-[32px] px-2.5 rounded-lg bg-[#022359]/10 hover:bg-[#022359]/20 text-[#022359] text-xs font-extrabold shrink-0"
           >
-            {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+            Parar
           </button>
-        </header>
+        </div>
       )}
 
       {/* Main Reading Stage (Touch Swipe + Side Tap Zones + Center Fullscreen Tap) */}
@@ -359,7 +697,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         onClick={handleStageClick}
         data-testid="reader-stage"
         className={`relative flex-1 overflow-y-auto overflow-x-hidden flex items-center justify-center ${
-          isFullscreen ? 'p-2 sm:p-4' : 'p-3 sm:p-5'
+          isFullscreen ? 'p-2 sm:p-4' : 'p-2.5 sm:p-5'
         } cursor-pointer select-none`}
       >
         {/* Subtle Desktop Side Arrows when not in Fullscreen */}
@@ -398,7 +736,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             turnDirection === 'next' ? 'animate-page-next' : 'animate-page-prev'
           }`}
         >
-          <div className="relative flex items-center justify-center">
+          <div className="relative flex items-center justify-center max-w-full">
             {loadingPdf ? (
               <div className="flex flex-col items-center gap-3 p-8 text-center">
                 <Loader2 className="w-9 h-9 animate-spin text-[#005EB2] dark:text-[#FBD705]" />
@@ -417,7 +755,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
                 </p>
               </div>
             ) : (
-              <div className="relative rounded-2xl overflow-hidden shadow-2xl border border-[#C4DCF2] dark:border-[#005EB2]/50 bg-white">
+              <div className="relative rounded-2xl overflow-hidden shadow-2xl border border-[#C4DCF2] dark:border-[#005EB2]/50 bg-white max-w-full">
                 <canvas
                   ref={canvasRef}
                   data-testid="pdf-page-canvas"
@@ -434,12 +772,33 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
           </div>
         </div>
 
-        {/* Floating Discreet Fullscreen Exit Control (appears on center tap) */}
+        {/* Floating Discreet Fullscreen Exit & Audio Control (appears on center tap) */}
         {isFullscreen && showFullscreenControls && (
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#011536]/92 dark:bg-[#022359]/95 border border-[#FBD705]/70 text-white shadow-2xl backdrop-blur-md">
-            <span className="text-xs font-bold tabular-nums px-2 text-[#FBD705]">
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#011536]/92 dark:bg-[#022359]/95 border border-[#FBD705]/70 text-white shadow-2xl backdrop-blur-md max-w-[95vw]">
+            <span className="text-xs font-bold tabular-nums px-1.5 text-[#FBD705] whitespace-nowrap">
               {currentPage} / {totalPages}
             </span>
+            {!loadingPdf && !pdfError && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleTogglePlayPause();
+                }}
+                aria-label={
+                  speechStatus === 'playing'
+                    ? 'Pausar narração'
+                    : 'Ouvir história'
+                }
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center bg-white/10 hover:bg-white/20 text-[#FBD705] transition-colors"
+              >
+                {speechStatus === 'playing' ? (
+                  <Pause className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={(e) => {
@@ -461,7 +820,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
                 e.stopPropagation();
                 exitFullscreen();
               }}
-              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] text-[#022359] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] text-[#022359] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
             >
               <Minimize2 className="w-4 h-4" />
               Sair da Tela Cheia
@@ -472,8 +831,102 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
 
       {/* Bottom Controls Bar (hidden in Fullscreen mode) */}
       {!isFullscreen && (
-        <footer className="shrink-0 bg-white dark:bg-[#011536] border-t border-[#C4DCF2] dark:border-[#005EB2]/45 px-3 sm:px-5 pt-2.5 pb-safe">
+        <footer className="shrink-0 w-full max-w-full box-border bg-white dark:bg-[#011536] border-t border-[#C4DCF2] dark:border-[#005EB2]/45 px-3 sm:px-5 pt-2.5 pb-safe">
           <div className="max-w-2xl mx-auto space-y-2.5 pb-1">
+            {/* Read-Aloud ("Ouvir História") Kid-Friendly Controls Bar */}
+            {!loadingPdf && !pdfError && (
+              <div
+                aria-label="Controles de leitura em voz alta"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50 px-2.5 py-1.5"
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleTogglePlayPause}
+                    disabled={speechStatus === 'extracting'}
+                    data-testid="reader-listen-button"
+                    aria-label={
+                      speechStatus === 'playing'
+                        ? 'Pausar narração'
+                        : speechStatus === 'paused'
+                        ? 'Continuar narração'
+                        : 'Ouvir história em voz alta'
+                    }
+                    className={`min-h-[38px] px-3 sm:px-3.5 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95 disabled:opacity-60 ${
+                      speechStatus === 'playing'
+                        ? 'bg-[#FC2E5E] text-white shadow-xs'
+                        : 'bg-[#005EB2] dark:bg-[#FBD705] text-white dark:text-[#022359] shadow-xs'
+                    }`}
+                  >
+                    {speechStatus === 'extracting' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Lendo...</span>
+                      </>
+                    ) : speechStatus === 'playing' ? (
+                      <>
+                        <Pause className="w-4 h-4 shrink-0" />
+                        <span>Pausar</span>
+                      </>
+                    ) : speechStatus === 'paused' ? (
+                      <>
+                        <Play className="w-4 h-4 shrink-0" />
+                        <span>Continuar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-4 h-4 shrink-0" />
+                        <span>Ouvir</span>
+                      </>
+                    )}
+                  </button>
+
+                  {showStopButton && (
+                    <button
+                      type="button"
+                      onClick={() => stopSpeech(true)}
+                      data-testid="reader-stop-button"
+                      aria-label="Parar narração"
+                      className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#C50606] dark:text-[#FC2E5E] font-bold text-xs inline-flex items-center gap-1 whitespace-nowrap hover:border-[#FC2E5E] transition-colors"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span>Parar</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleSpeechRate}
+                    data-testid="reader-speed-button"
+                    aria-label={`Velocidade da narração: ${
+                      speechRate === 0.85 ? '0.85x calma' : '1.0x normal'
+                    }. Toque para alternar.`}
+                    title="Alternar velocidade da narração (0.85x calma / 1.0x normal)"
+                    className="min-h-[36px] px-2.5 rounded-xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#E7F1F9] text-xs font-extrabold tabular-nums inline-flex items-center gap-1 hover:border-[#005EB2] dark:hover:border-[#FBD705] transition-colors whitespace-nowrap"
+                  >
+                    <Gauge className="w-3.5 h-3.5 text-[#005EB2] dark:text-[#FBD705] shrink-0" />
+                    <span>{speechRate === 0.85 ? '0.85x' : '1.0x'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleSpeechLang}
+                    data-testid="reader-lang-button"
+                    aria-label={`Idioma da narração: ${
+                      speechLang === 'pt-BR' ? 'Português' : 'Inglês'
+                    }. Toque para alternar entre PT e EN.`}
+                    title="Alternar idioma da narração (PT / EN)"
+                    className="min-h-[36px] px-2.5 rounded-xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#E7F1F9] text-xs font-extrabold inline-flex items-center gap-1 hover:border-[#005EB2] dark:hover:border-[#FBD705] transition-colors whitespace-nowrap"
+                  >
+                    <Globe className="w-3.5 h-3.5 text-[#005EB2] dark:text-[#FBD705] shrink-0" />
+                    <span>{speechLang === 'pt-BR' ? 'PT' : 'EN'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Progress Dots */}
             <div
               className="flex items-center justify-center gap-1.5 flex-wrap"
@@ -511,39 +964,40 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             </div>
 
             {/* Action Buttons: Anterior | TELA CHEIA | Próxima */}
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={goPrev}
                 disabled={currentPage <= 1}
-                className="min-h-[44px] px-3.5 sm:px-4 rounded-xl border border-[#C4DCF2] dark:border-[#005EB2]/60 bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#005EB2] transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-3 sm:px-4 rounded-xl border border-[#C4DCF2] dark:border-[#005EB2]/60 bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] font-bold text-xs sm:text-sm inline-flex items-center gap-1 sm:gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#005EB2] transition-colors whitespace-nowrap"
               >
-                <ChevronLeft className="w-4 h-4" />
-                Anterior
+                <ChevronLeft className="w-4 h-4 shrink-0" />
+                <span>Anterior</span>
               </button>
 
               <button
                 type="button"
                 onClick={enterFullscreen}
-                className="min-h-[44px] px-4 sm:px-5 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap"
+                className="min-h-[44px] px-3.5 sm:px-5 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap"
               >
-                <Maximize2 className="w-4 h-4" />
-                TELA CHEIA
+                <Maximize2 className="w-4 h-4 shrink-0" />
+                <span>TELA CHEIA</span>
               </button>
 
               <button
                 type="button"
                 onClick={goNext}
                 disabled={currentPage >= totalPages}
-                className="min-h-[44px] px-3.5 sm:px-4 rounded-xl bg-[#005EB2] hover:bg-[#004c91] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-[#005EB2] hover:bg-[#004c91] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1 sm:gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >
-                Próxima
-                <ChevronRight className="w-4 h-4" />
+                <span>Próxima</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
 
             <p className="text-center text-[11px] font-semibold text-[#022359]/60 dark:text-[#E7F1F9]/60">
-              Deslize o dedo para os lados ou toque nas laterais para virar a página
+              Deslize o dedo para os lados ou toque nas laterais para virar a
+              página
             </p>
           </div>
         </footer>

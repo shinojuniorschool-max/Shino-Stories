@@ -14,9 +14,9 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={install}
         aria-label="Instalar aplicativo Shino Stories"
-        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#005EB2] hover:bg-[#004c91] text-white font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+        className="min-h-[38px] min-w-[38px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-xl bg-[#005EB2] hover:bg-[#004c91] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
       >
-        <Download className="w-4 h-4" />
+        <Download className="w-4 h-4 shrink-0" />
         <span className="hidden sm:inline">Instalar App</span>
       </button>
     );
@@ -29,9 +29,9 @@ export const PWAInstallButton: React.FC = () => {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           aria-label="Como instalar no iPhone ou iPad"
-          className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#005EB2] text-white font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="min-h-[38px] min-w-[38px] sm:min-h-[40px] px-2 sm:px-3 py-1.5 rounded-xl bg-[#005EB2] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
         >
-          <Download className="w-4 h-4" />
+          <Download className="w-4 h-4 shrink-0" />
           <span className="hidden sm:inline">Instalar</span>
         </button>
 
