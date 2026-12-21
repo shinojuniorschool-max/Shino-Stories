@@ -3,7 +3,7 @@ import type {
   CategoryItem,
   PassState,
   Story,
-  StudentAccess,
+  StudentSession,
 } from '../types/story';
 
 export const FORBIDDEN_ADMIN_PINS = new Set(['1234', '0000', '1111']);
@@ -111,15 +111,29 @@ export function createFreeModePass(): PassState {
 }
 
 /**
+ * Checks whether the current user has full library access (either via logged-in student with has_pass = true
+ * or an active local Pix Pass).
+ */
+export function hasFullLibraryAccess(
+  pass: PassState,
+  studentSession: StudentSession | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (studentSession?.hasPass) return true;
+  return isPassCurrentlyActive(pass, now);
+}
+
+/**
  * Determines whether a child can open and read a given story.
  */
 export function canReadStory(
   story: Pick<Story, 'accessType'>,
   pass: PassState,
-  now: Date = new Date()
+  now: Date = new Date(),
+  studentSession?: StudentSession | null
 ): boolean {
   if (story.accessType === 'gratis') return true;
-  return isPassCurrentlyActive(pass, now);
+  return hasFullLibraryAccess(pass, studentSession, now);
 }
 
 /**
@@ -294,17 +308,63 @@ export function isValidEmail(email: string): boolean {
 }
 
 /**
- * Checks whether a student access record is currently valid (active flag + acesso_ate not expired).
+ * Validates that a remote media URL uses http(s) or a safe image data URL.
  */
-export function getStudentAccessStatus(
-  student: Pick<StudentAccess, 'ativo' | 'acesso_ate'>,
-  now: Date = new Date()
-): 'ativo' | 'pausado' | 'vencido' {
-  if (!student.ativo) return 'pausado';
-  const [y, m, d] = student.acesso_ate.split('-').map(Number);
-  if (!y || !m || !d) return 'vencido';
-  const endOfDay = new Date(y, m - 1, d, 23, 59, 59, 999);
-  return endOfDay.getTime() >= now.getTime() ? 'ativo' : 'vencido';
+export function isSafeMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:image/')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Escapes PostgreSQL LIKE/ILIKE wildcard characters (%, _, \) for exact case-insensitive email lookup.
+ */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+/**
+ * Converts an arbitrary story title into a safe storage filename slug.
+ */
+export function slugifyFilename(value: string): string {
+  const ascii = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return ascii || 'historia';
+}
+
+/**
+ * Extracts the bucket-relative object path from a Supabase Storage public URL.
+ * Example: https://xyz.supabase.co/storage/v1/object/public/comics/pdfs/abc.pdf -> "pdfs/abc.pdf"
+ */
+export function extractStoragePathFromPublicUrl(
+  publicUrl: string | null | undefined,
+  bucketName: string = 'comics'
+): string | null {
+  if (!publicUrl) return null;
+  try {
+    const parsed = new URL(publicUrl);
+    const marker = `/storage/v1/object/public/${bucketName}/`;
+    const idx = parsed.pathname.indexOf(marker);
+    if (idx === -1) return null;
+    const rawPath = parsed.pathname.slice(idx + marker.length);
+    const decoded = decodeURIComponent(rawPath).replace(/^\/+/, '');
+    if (!decoded || decoded.includes('..')) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
 }
 
 /**

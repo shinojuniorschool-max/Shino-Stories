@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { LogIn, Moon, Sun, UserCheck } from 'lucide-react';
 import type {
   AppTab,
   CategoryFilter,
@@ -8,11 +8,13 @@ import type {
   Story,
   StoryCategory,
   StudentAccess,
+  StudentSession,
 } from './types/story';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import {
-  DEFAULT_CATEGORY_ITEMS,
   storageService,
+  type StudentLoginResult,
+  type UploadStoryInput,
 } from './services/storageService';
 import {
   canReadStory,
@@ -29,10 +31,13 @@ import { CategoriesView } from './components/CategoriesView';
 import { PassView } from './components/PassView';
 import { AdminView } from './components/AdminView';
 import { LockedStoryModal } from './components/LockedStoryModal';
+import { AccountModal } from './components/AccountModal';
 import { StoryReader } from './components/StoryReader';
 
 function ShinoStoryAppShell() {
   const { isDark, toggleTheme } = useTheme();
+  const isSupabaseReady = storageService.isConfigured();
+
   const [activeTab, setActiveTab] = useState<AppTab>(() =>
     typeof window !== 'undefined' &&
     isAdminUrlActive(window.location.search, window.location.hash)
@@ -43,36 +48,64 @@ function ShinoStoryAppShell() {
     useState<CategoryFilter>('Todas');
 
   const [stories, setStories] = useState<Story[]>([]);
-  const [categories, setCategories] = useState<CategoryItem[]>(
-    DEFAULT_CATEGORY_ITEMS
-  );
-  const [loadingStories, setLoadingStories] = useState(true);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [students, setStudents] = useState<StudentAccess[]>([]);
+  const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [passState, setPassState] = useState<PassState>(() =>
     storageService.loadPassState()
   );
-  const [students, setStudents] = useState<StudentAccess[]>(() =>
-    storageService.loadStudents()
+  const [studentSession, setStudentSession] = useState<StudentSession | null>(
+    () => storageService.loadStudentSession()
   );
 
   const [readingStory, setReadingStory] = useState<Story | null>(null);
   const [lockedModalStory, setLockedModalStory] = useState<Story | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+
+  const loadLibraryData = useCallback(async () => {
+    setLoadingLibrary(true);
+    setLoadError(null);
+    try {
+      const [loadedStories, loadedCategories, loadedStudents] =
+        await Promise.all([
+          storageService.loadStories(),
+          storageService.loadCategories(),
+          storageService.loadStudents(),
+        ]);
+      setStories(loadedStories);
+      setCategories(loadedCategories);
+      setStudents(loadedStudents);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao conectar com a biblioteca Shino Stories.'
+      );
+    } finally {
+      setLoadingLibrary(false);
+    }
+  }, []);
 
   useEffect(() => {
+    loadLibraryData();
+  }, [loadLibraryData]);
+
+  // Silently re-verify saved student email session against Supabase "students" table
+  useEffect(() => {
+    const current = storageService.loadStudentSession();
+    if (!current || !isSupabaseReady) return;
     let active = true;
-    Promise.all([
-      storageService.loadStories(),
-      storageService.loadCategories(),
-    ]).then(([loadedStories, loadedCategories]) => {
+    storageService.verifyStudentSession(current).then((refreshed) => {
       if (active) {
-        setStories(loadedStories);
-        setCategories(loadedCategories);
-        setLoadingStories(false);
+        setStudentSession(refreshed);
       }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [isSupabaseReady]);
 
   // Listen for secret #admin or ?admin=1 URL changes
   useEffect(() => {
@@ -104,7 +137,11 @@ function ShinoStoryAppShell() {
     if (url.hash.toLowerCase() === '#admin') {
       url.hash = '';
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(
+      null,
+      '',
+      `${url.pathname}${url.search}${url.hash}`
+    );
   };
 
   const handleSelectPublicTab = (tab: PublicTab) => {
@@ -113,11 +150,26 @@ function ShinoStoryAppShell() {
   };
 
   const handleOpenStory = (story: Story) => {
-    if (canReadStory(story, passState)) {
+    if (canReadStory(story, passState, new Date(), studentSession)) {
       setReadingStory(story);
     } else {
       setLockedModalStory(story);
     }
+  };
+
+  const handleLoginByEmail = async (
+    email: string
+  ): Promise<StudentLoginResult> => {
+    const result = await storageService.loginStudentByEmail(email);
+    if (result.status === 'ok') {
+      setStudentSession(result.session);
+    }
+    return result;
+  };
+
+  const handleLogoutStudent = () => {
+    storageService.clearStudentSession();
+    setStudentSession(null);
   };
 
   const handleActivatePass = () => {
@@ -137,27 +189,28 @@ function ShinoStoryAppShell() {
     setActiveTab('estante');
   };
 
-  const handleAddPdfStory = async (story: Story, pdfBuffer: ArrayBuffer) => {
-    await storageService.savePdfStory(story, pdfBuffer);
-    setStories((prev) => [story, ...prev]);
+  // Admin: Stories CRUD (Supabase "stories" + Storage bucket "comics")
+  const handleUploadPdfStory = async (input: UploadStoryInput) => {
+    const created = await storageService.uploadPdfStory(input);
+    setStories((prev) => [created, ...prev]);
   };
 
   const handleToggleStoryAccess = async (storyId: string) => {
     const target = stories.find((s) => s.id === storyId);
     if (!target) return;
-    const updated: Story = {
-      ...target,
-      accessType: target.accessType === 'gratis' ? 'exclusivo' : 'gratis',
-    };
-    await storageService.updateStory(updated);
+    const updated = await storageService.updateStoryAccess(
+      storyId,
+      !target.isFree
+    );
     setStories((prev) => prev.map((s) => (s.id === storyId ? updated : s)));
   };
 
-  const handleDeleteStory = async (storyId: string) => {
-    await storageService.deleteStory(storyId);
-    setStories((prev) => prev.filter((s) => s.id !== storyId));
+  const handleDeleteStory = async (story: Story) => {
+    await storageService.deleteStory(story);
+    setStories((prev) => prev.filter((s) => s.id !== story.id));
   };
 
+  // Admin: Categories CRUD (Supabase "categories")
   const handleAddCategory = async (name: string) => {
     const created = await storageService.addCategory(name);
     setCategories((prev) => [...prev, created]);
@@ -187,44 +240,55 @@ function ShinoStoryAppShell() {
     }
   };
 
-  const handleAddStudent = (email: string, acessoAte: string) => {
-    const newRecord: StudentAccess = {
-      id: `student-${Date.now()}`,
-      email,
-      acesso_ate: acessoAte,
-      ativo: true,
-      createdAt: new Date().toISOString(),
-    };
-    setStudents((prev) => {
-      const next = [newRecord, ...prev];
-      storageService.saveStudents(next);
-      return next;
-    });
+  // Admin: Students CRUD (Supabase "students")
+  const handleAddStudent = async (
+    email: string,
+    name: string,
+    hasPass: boolean
+  ) => {
+    const created = await storageService.addStudent(email, name, hasPass);
+    setStudents((prev) => [created, ...prev]);
   };
 
-  const handleToggleStudentActive = (studentId: string) => {
-    setStudents((prev) => {
-      const next = prev.map((st) =>
-        st.id === studentId ? { ...st, ativo: !st.ativo } : st
-      );
-      storageService.saveStudents(next);
-      return next;
-    });
+  const handleToggleStudentPass = async (studentId: string) => {
+    const target = students.find((st) => st.id === studentId);
+    if (!target) return;
+    const updated = await storageService.updateStudentPass(
+      studentId,
+      !target.hasPass
+    );
+    setStudents((prev) =>
+      prev.map((st) => (st.id === studentId ? updated : st))
+    );
+    // Keep active student session in sync if toggled
+    if (
+      studentSession &&
+      studentSession.email.toLowerCase() === updated.email.toLowerCase()
+    ) {
+      if (!updated.hasPass) {
+        handleLogoutStudent();
+      }
+    }
   };
 
-  const handleDeleteStudent = (studentId: string) => {
-    setStudents((prev) => {
-      const next = prev.filter((st) => st.id !== studentId);
-      storageService.saveStudents(next);
-      return next;
-    });
+  const handleDeleteStudent = async (studentId: string) => {
+    const target = students.find((st) => st.id === studentId);
+    await storageService.deleteStudent(studentId);
+    setStudents((prev) => prev.filter((st) => st.id !== studentId));
+    if (
+      target &&
+      studentSession &&
+      studentSession.email.toLowerCase() === target.email.toLowerCase()
+    ) {
+      handleLogoutStudent();
+    }
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] transition-colors duration-200">
-      {/* Compact Sticky Mobile-First Top App Bar (<= 58px height) */}
+      {/* Compact Sticky Mobile-First Top App Bar */}
       <header className="sticky top-0 z-30 h-[58px] bg-white/95 dark:bg-[#011536]/95 backdrop-blur-md border-b border-[#C4DCF2] dark:border-[#005EB2]/50">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
@@ -232,13 +296,41 @@ function ShinoStoryAppShell() {
               setSelectedCategory('Todas');
             }}
             aria-label="Shino Stories — voltar para o início da Estante"
-            className="text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FBD705] rounded-xl"
+            className="text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FBD705] rounded-xl shrink-0"
           >
             <BrandLogo />
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton />
+
+            {/* Top Bar Login / My Account Button (visible on mobile & desktop) */}
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              aria-label={
+                studentSession
+                  ? `Minha Conta (${studentSession.name || studentSession.email})`
+                  : 'Entrar com e-mail de aluno'
+              }
+              className={`min-h-[42px] px-2.5 sm:px-3.5 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-95 transition-all ${
+                studentSession
+                  ? 'bg-[#FBD705] text-[#022359] shadow-xs hover:bg-[#ffe135]'
+                  : 'bg-[#005EB2] text-white hover:bg-[#004c91] shadow-xs'
+              }`}
+            >
+              {studentSession ? (
+                <>
+                  <UserCheck className="w-4 h-4 shrink-0" />
+                  <span>Minha Conta</span>
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-4 h-4 shrink-0" />
+                  <span>Entrar</span>
+                </>
+              )}
+            </button>
 
             {/* Prominent Easy-to-Tap Sun/Moon Dark & Light Mode Button */}
             <button
@@ -249,18 +341,22 @@ function ShinoStoryAppShell() {
                   ? 'Mudar para Modo Claro (Light)'
                   : 'Mudar para Modo Escuro (Dark)'
               }
-              title={isDark ? 'Mudar para Modo Claro' : 'Mudar para Modo Escuro'}
-              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#FBD705] inline-flex items-center justify-center gap-1.5 font-bold text-xs hover:border-[#005EB2] dark:hover:border-[#FBD705] active:scale-95 transition-all"
+              title={
+                isDark ? 'Mudar para Modo Claro' : 'Mudar para Modo Escuro'
+              }
+              className="min-h-[42px] min-w-[42px] px-2 sm:px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#FBD705] inline-flex items-center justify-center gap-1.5 font-bold text-xs hover:border-[#005EB2] dark:hover:border-[#FBD705] active:scale-95 transition-all"
             >
               {isDark ? (
                 <>
                   <Sun className="w-5 h-5" />
-                  <span className="hidden sm:inline">Claro</span>
+                  <span className="hidden md:inline">Claro</span>
                 </>
               ) : (
                 <>
                   <Moon className="w-5 h-5 text-[#005EB2]" />
-                  <span className="hidden sm:inline text-[#022359]">Escuro</span>
+                  <span className="hidden md:inline text-[#022359]">
+                    Escuro
+                  </span>
                 </>
               )}
             </button>
@@ -270,7 +366,7 @@ function ShinoStoryAppShell() {
 
       {/* Main Content Container */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-24">
-        {loadingStories ? (
+        {loadingLibrary ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pt-4">
             {[1, 2, 3, 4].map((i) => (
               <div
@@ -288,8 +384,12 @@ function ShinoStoryAppShell() {
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
                 passState={passState}
+                studentSession={studentSession}
+                loadError={loadError}
+                onRetryLoad={loadLibraryData}
                 onOpenStory={handleOpenStory}
                 onOpenPassTab={() => setActiveTab('passe')}
+                onOpenLogin={() => setAccountModalOpen(true)}
               />
             )}
 
@@ -312,10 +412,11 @@ function ShinoStoryAppShell() {
 
             {activeTab === 'admin' && (
               <AdminView
+                isSupabaseReady={isSupabaseReady}
                 stories={stories}
                 categories={categories}
                 students={students}
-                onAddPdfStory={handleAddPdfStory}
+                onUploadPdfStory={handleUploadPdfStory}
                 onToggleStoryAccess={handleToggleStoryAccess}
                 onDeleteStory={handleDeleteStory}
                 onPreviewStory={(story) => setReadingStory(story)}
@@ -323,7 +424,7 @@ function ShinoStoryAppShell() {
                 onRenameCategory={handleRenameCategory}
                 onDeleteCategory={handleDeleteCategory}
                 onAddStudent={handleAddStudent}
-                onToggleStudentActive={handleToggleStudentActive}
+                onToggleStudentPass={handleToggleStudentPass}
                 onDeleteStudent={handleDeleteStudent}
                 onExitAdmin={() => handleSelectPublicTab('estante')}
               />
@@ -335,13 +436,29 @@ function ShinoStoryAppShell() {
       {/* 3-Tab Bottom Navigation Bar (Estante, Categorias, Passe Pix) */}
       <BottomNav activeTab={activeTab} onSelectTab={handleSelectPublicTab} />
 
-      {/* Locked Exclusive Story Modal */}
+      {/* Student Email Login / My Account Modal */}
+      <AccountModal
+        isOpen={accountModalOpen}
+        studentSession={studentSession}
+        onClose={() => setAccountModalOpen(false)}
+        onLoginByEmail={handleLoginByEmail}
+        onLogout={handleLogoutStudent}
+        onGoToPass={() => {
+          handleSelectPublicTab('passe');
+        }}
+      />
+
+      {/* Locked Exclusive Story Modal (Email Login or Passe Pix) */}
       <LockedStoryModal
         story={lockedModalStory}
         onClose={() => setLockedModalStory(null)}
+        onOpenLogin={() => {
+          setLockedModalStory(null);
+          setAccountModalOpen(true);
+        }}
         onGoToPass={() => {
           setLockedModalStory(null);
-          setActiveTab('passe');
+          handleSelectPublicTab('passe');
         }}
       />
 

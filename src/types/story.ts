@@ -17,32 +17,16 @@ export type AccessType = 'gratis' | 'exclusivo';
 
 export type AppTab = 'estante' | 'categorias' | 'passe' | 'admin';
 
-export interface DemoStoryPage {
-  pageNumber: number;
-  sceneKey: string;
-  caption: string;
-  dialogue: { speaker: string; text: string; color?: string }[];
-  highlightTip?: string;
-}
-
 export interface Story {
   id: string;
   title: string;
-  subtitle?: string;
   category: StoryCategory;
   ageRange: AgeRange;
+  isFree: boolean;
   accessType: AccessType;
-  /** 'demo' uses built-in illustrated SVG pages; 'pdf' reads binary PDF from IndexedDB */
-  sourceType: 'demo' | 'pdf';
-  /** For demo stories, identifies which custom cover SVG to render */
-  coverSceneKey?: string;
-  /** Data URL generated from Page 1 of uploaded PDFs */
-  coverDataUrl?: string;
-  /** Number of pages */
+  pdfUrl: string;
+  coverUrl: string;
   pageCount: number;
-  /** Illustrated demo pages for built-in stories */
-  demoPages?: DemoStoryPage[];
-  isFeatured?: boolean;
   createdAt: string;
 }
 
@@ -57,7 +41,16 @@ export interface PassState {
 export interface StudentAccess {
   id: string;
   email: string;
-  acesso_ate: string; // YYYY-MM-DD
-  ativo: boolean;
+  name: string;
+  hasPass: boolean;
   createdAt: string;
 }
+
+export interface StudentSession {
+  id: string;
+  email: string;
+  name: string;
+  hasPass: boolean;
+  loggedInAt: string;
+}
+

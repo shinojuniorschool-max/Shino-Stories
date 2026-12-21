@@ -8,23 +8,27 @@ import {
   countStoriesByCategory,
   createActivatedPass,
   createFreeModePass,
+  escapeLikePattern,
+  extractStoragePathFromPublicUrl,
   filterStoriesByCategory,
   formatDateBR,
   generateDemoPixCopyPaste,
   getDefaultAccessUntilDate,
-  getStudentAccessStatus,
+  hasFullLibraryAccess,
   hashAdminPin,
   isAdminUrlActive,
   isPassCurrentlyActive,
+  isSafeMediaUrl,
   isValidEmail,
   normalizeCategoryName,
   renameCategoryOnStories,
   resolveConfiguredAdminPin,
+  slugifyFilename,
   validateAdminPin,
   validateCategoryName,
   validateNewAdminPin,
 } from './accessRules';
-import type { CategoryItem, Story } from '../types/story';
+import type { CategoryItem, Story, StudentSession } from '../types/story';
 
 test('addMonths adds 6 months accurately without day overflow', () => {
   const aug31 = new Date(2026, 7, 31); // Aug 31, 2026
@@ -34,47 +38,73 @@ test('addMonths adds 6 months accurately without day overflow', () => {
   assert.equal(plusSix.getDate(), 28);
 });
 
-test('createActivatedPass grants active 6-month pass and canReadStory unlocks exclusive stories', () => {
+test('createActivatedPass and StudentSession unlock exclusive stories cleanly', () => {
   const now = new Date('2026-06-15T12:00:00.000Z');
   const activePass = createActivatedPass(now);
+  const freePass = createFreeModePass();
+  const studentWithPass: StudentSession = {
+    id: 'st-1',
+    email: 'mae@shinoschool.com.br',
+    name: 'Família Silva',
+    hasPass: true,
+    loggedInAt: now.toISOString(),
+  };
+
   assert.equal(isPassCurrentlyActive(activePass, now), true);
   assert.equal(canReadStory({ accessType: 'gratis' }, activePass, now), true);
   assert.equal(canReadStory({ accessType: 'exclusivo' }, activePass, now), true);
 
+  // Student email session with has_pass = true unlocks exclusive stories even when local Pix pass is inactive
+  assert.equal(hasFullLibraryAccess(freePass, studentWithPass, now), true);
+  assert.equal(
+    canReadStory({ accessType: 'exclusivo' }, freePass, now, studentWithPass),
+    true
+  );
+
+  // Logged out + free mode locks exclusive stories
+  assert.equal(hasFullLibraryAccess(freePass, null, now), false);
+  assert.equal(
+    canReadStory({ accessType: 'exclusivo' }, freePass, now, null),
+    false
+  );
+  assert.equal(
+    canReadStory({ accessType: 'gratis' }, freePass, now, null),
+    true
+  );
+
   // After 6 months + 1 day, pass expires and exclusive stories lock again
   const afterExpiry = new Date('2026-12-16T12:00:00.000Z');
   assert.equal(isPassCurrentlyActive(activePass, afterExpiry), false);
-  assert.equal(canReadStory({ accessType: 'exclusivo' }, activePass, afterExpiry), false);
-  assert.equal(canReadStory({ accessType: 'gratis' }, activePass, afterExpiry), true);
+  assert.equal(
+    canReadStory({ accessType: 'exclusivo' }, activePass, afterExpiry, null),
+    false
+  );
 });
 
-test('createFreeModePass allows free stories and locks exclusive stories', () => {
-  const freePass = createFreeModePass();
-  assert.equal(isPassCurrentlyActive(freePass), false);
-  assert.equal(canReadStory({ accessType: 'gratis' }, freePass), true);
-  assert.equal(canReadStory({ accessType: 'exclusivo' }, freePass), false);
-});
-
-test('filterStoriesByCategory and countStoriesByCategory return accurate subsets and counts', () => {
+test('filterStoriesByCategory, countStoriesByCategory, and dynamic category helpers work reliably', () => {
   const mockStories: Story[] = [
     {
       id: '1',
-      title: 'Um Sábado na Papelaria',
+      title: 'Aventura no Parque',
       category: 'Gibis da Luísa',
       ageRange: '5-7 anos',
+      isFree: true,
       accessType: 'gratis',
-      sourceType: 'demo',
-      pageCount: 3,
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/a.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/a.jpg',
+      pageCount: 5,
       createdAt: '2026-01-01T00:00:00Z',
     },
     {
       id: '2',
-      title: 'A Professora Mais Legal do Mundo!',
+      title: 'English Time!',
       category: 'Inglês',
       ageRange: '5-7 anos',
+      isFree: false,
       accessType: 'exclusivo',
-      sourceType: 'demo',
-      pageCount: 3,
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/b.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/b.jpg',
+      pageCount: 6,
       createdAt: '2026-01-02T00:00:00Z',
     },
   ];
@@ -93,16 +123,17 @@ test('filterStoriesByCategory and countStoriesByCategory return accurate subsets
   assert.equal(counts['Gibis da Luísa'], 1);
   assert.equal(counts['Inglês'], 1);
   assert.equal(counts['Bíblicas'], 0);
-  assert.equal(counts['Matemática'], 0);
   assert.equal(counts['Ciências'], 0);
 
-  // Dynamic category validation, deletion guard & rename propagation
   const cats: CategoryItem[] = [
     { id: 'c1', name: 'Gibis da Luísa', createdAt: '2026-01-01T00:00:00Z' },
     { id: 'c2', name: 'Inglês', createdAt: '2026-01-01T00:00:00Z' },
     { id: 'c3', name: 'Ciências', createdAt: '2026-01-01T00:00:00Z' },
   ];
-  assert.equal(normalizeCategoryName('  Ciências   Divertidas  '), 'Ciências Divertidas');
+  assert.equal(
+    normalizeCategoryName('  Ciências   Divertidas  '),
+    'Ciências Divertidas'
+  );
   assert.notEqual(validateCategoryName('a', cats), null);
   assert.notEqual(validateCategoryName('Todas', cats), null);
   assert.notEqual(validateCategoryName('inglês', cats), null);
@@ -123,8 +154,45 @@ test('filterStoriesByCategory and countStoriesByCategory return accurate subsets
   assert.equal(renamed[0].category, 'Gibis da Luísa');
 });
 
+test('Supabase storage path extraction, URL safety, LIKE escaping, and filename slugging', () => {
+  assert.equal(
+    extractStoragePathFromPublicUrl(
+      'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/meu-gibi-123.pdf',
+      'comics'
+    ),
+    'pdfs/meu-gibi-123.pdf'
+  );
+  assert.equal(
+    extractStoragePathFromPublicUrl(
+      'https://abc.supabase.co/storage/v1/object/public/other-bucket/a.pdf',
+      'comics'
+    ),
+    null
+  );
+  assert.equal(
+    extractStoragePathFromPublicUrl(
+      'https://abc.supabase.co/storage/v1/object/public/comics/..%2Fsecret.pdf',
+      'comics'
+    ),
+    null
+  );
+
+  assert.equal(isSafeMediaUrl('https://abc.supabase.co/storage/v1/a.jpg'), true);
+  assert.equal(isSafeMediaUrl('data:image/jpeg;base64,abc'), true);
+  assert.equal(isSafeMediaUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeMediaUrl(''), false);
+
+  assert.equal(
+    escapeLikePattern('joao_silva%100@mail.com'),
+    'joao\\_silva\\%100@mail.com'
+  );
+  assert.equal(
+    slugifyFilename('História da Luísa #1: Japão!'),
+    'historia-da-luisa-1-japao'
+  );
+});
+
 test('secret Admin URL detection, VITE_ADMIN_PIN validation, and 1234 rejection work reliably', async () => {
-  // Secret URL detection (#admin or ?admin=1)
   assert.equal(isAdminUrlActive('', ''), false);
   assert.equal(isAdminUrlActive('?admin=0', ''), false);
   assert.equal(isAdminUrlActive('', '#other'), false);
@@ -133,7 +201,6 @@ test('secret Admin URL detection, VITE_ADMIN_PIN validation, and 1234 rejection 
   assert.equal(isAdminUrlActive('?admin=1', ''), true);
   assert.equal(isAdminUrlActive('?foo=bar&admin=1', ''), true);
 
-  // Forbidden default PIN 1234 is always rejected
   assert.equal(resolveConfiguredAdminPin('1234'), null);
   assert.equal(resolveConfiguredAdminPin(''), null);
   assert.equal(resolveConfiguredAdminPin('8472'), '8472');
@@ -160,11 +227,6 @@ test('secret Admin URL detection, VITE_ADMIN_PIN validation, and 1234 rejection 
 
   assert.equal(isValidEmail('mae@shinoschool.com.br'), true);
   assert.equal(isValidEmail('invalido'), false);
-
-  const refDate = new Date(2026, 5, 10); // June 10, 2026
-  assert.equal(getStudentAccessStatus({ ativo: true, acesso_ate: '2026-12-10' }, refDate), 'ativo');
-  assert.equal(getStudentAccessStatus({ ativo: false, acesso_ate: '2026-12-10' }, refDate), 'pausado');
-  assert.equal(getStudentAccessStatus({ ativo: true, acesso_ate: '2026-05-01' }, refDate), 'vencido');
 });
 
 test('clampPageNumber and Pix copy-paste generator stay well-formed', () => {
@@ -176,3 +238,4 @@ test('clampPageNumber and Pix copy-paste generator stay well-formed', () => {
   assert.ok(payload.includes('SHINO SCHOOL'));
   assert.ok(payload.includes('29.90'));
 });
+

@@ -6,17 +6,21 @@ import {
   Sparkles,
   Camera,
   ChevronRight,
+  LogIn,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   CategoryFilter,
   CategoryItem,
   PassState,
   Story,
+  StudentSession,
 } from '../types/story';
 import {
   canReadStory,
   filterStoriesByCategory,
   formatDateBR,
+  hasFullLibraryAccess,
   isPassCurrentlyActive,
 } from '../utils/accessRules';
 import { StoryCoverArt } from './StoryCoverArt';
@@ -27,8 +31,12 @@ interface ShelfViewProps {
   selectedCategory: CategoryFilter;
   onSelectCategory: (cat: CategoryFilter) => void;
   passState: PassState;
+  studentSession: StudentSession | null;
+  loadError: string | null;
+  onRetryLoad: () => void;
   onOpenStory: (story: Story) => void;
   onOpenPassTab: () => void;
+  onOpenLogin: () => void;
 }
 
 export const ShelfView: React.FC<ShelfViewProps> = ({
@@ -37,27 +45,30 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
   selectedCategory,
   onSelectCategory,
   passState,
+  studentSession,
+  loadError,
+  onRetryLoad,
   onOpenStory,
   onOpenPassTab,
+  onOpenLogin,
 }) => {
   const passActive = isPassCurrentlyActive(passState);
+  const fullAccess = hasFullLibraryAccess(passState, studentSession);
   const categoryFilters: CategoryFilter[] = [
     'Todas',
     ...categories.map((cat) => cat.name),
   ];
   const filteredStories = filterStoriesByCategory(stories, selectedCategory);
   const featuredStory =
-    stories.find((s) => s.accessType === 'gratis' && s.isFeatured) ??
-    stories.find((s) => s.accessType === 'gratis') ??
-    stories[0];
+    stories.find((s) => s.accessType === 'gratis') ?? stories[0] ?? null;
 
   return (
     <div className="space-y-5 pb-8">
-      {/* Status Bar: Modo Gratuito ou Passe Ativo • 6 Meses */}
+      {/* Status Bar: Modo Gratuito, Conta do Aluno ou Passe Ativo • 6 Meses */}
       <section
         aria-label="Status do acesso"
         className={`rounded-2xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 transition-colors ${
-          passActive
+          fullAccess
             ? 'bg-white dark:bg-[#011536] border-[#FBD705] shadow-sm'
             : 'bg-white dark:bg-[#011536] border-[#C4DCF2] dark:border-[#005EB2]/50'
         }`}
@@ -65,12 +76,12 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-              passActive
+              fullAccess
                 ? 'bg-[#FBD705] text-[#022359]'
                 : 'bg-[#E7F1F9] dark:bg-[#022359] text-[#005EB2] dark:text-[#FBD705]'
             }`}
           >
-            {passActive ? (
+            {fullAccess ? (
               <Crown className="w-5 h-5" />
             ) : (
               <BookOpen className="w-5 h-5" />
@@ -78,29 +89,45 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
           </div>
           <div className="min-w-0">
             <p className="font-display font-bold text-sm sm:text-base text-[#022359] dark:text-[#E7F1F9] leading-tight">
-              {passActive ? 'Passe Ativo • 6 Meses' : 'Modo Gratuito'}
+              {studentSession?.hasPass
+                ? `Passe Ativo • ${studentSession.name || 'Aluno Shino School'}`
+                : passActive
+                ? 'Passe Ativo • 6 Meses'
+                : 'Modo Gratuito'}
             </p>
-            <p className="text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/75 mt-0.5 tabular-nums">
-              {passActive
+            <p className="text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/75 mt-0.5 tabular-nums truncate">
+              {studentSession?.hasPass
+                ? `${studentSession.email} • Todas as histórias liberadas`
+                : passActive
                 ? `Válido até ${formatDateBR(passState.expiresAt)} • Todas as histórias liberadas`
-                : 'Histórias grátis liberadas • Ative o Passe para ler todas'}
+                : 'Histórias grátis liberadas • Entre com seu e-mail ou ative o Passe'}
             </p>
           </div>
         </div>
 
-        {!passActive && (
-          <button
-            type="button"
-            onClick={onOpenPassTab}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all shadow-xs"
-          >
-            Liberar Passe
-            <ChevronRight className="w-4 h-4" />
-          </button>
+        {!fullAccess && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#005EB2] dark:text-[#FBD705] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap hover:border-[#005EB2] dark:hover:border-[#FBD705] transition-colors"
+            >
+              <LogIn className="w-4 h-4" />
+              Entrar
+            </button>
+            <button
+              type="button"
+              onClick={onOpenPassTab}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap transition-all shadow-xs"
+            >
+              Liberar Passe
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         )}
       </section>
 
-      {/* Featured Top Banner: Nova História • Grátis */}
+      {/* Featured Top Banner (only when at least 1 story exists in Supabase) */}
       {featuredStory && (
         <section
           aria-label="História em destaque"
@@ -110,14 +137,16 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
             <div className="space-y-2.5 max-w-xl">
               <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
                 <Sparkles className="w-4 h-4" />
-                Nova História • Grátis
+                {featuredStory.accessType === 'gratis'
+                  ? 'Nova História • Grátis'
+                  : 'Destaque da Estante'}
               </div>
               <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight text-white [text-wrap:balance]">
                 {featuredStory.title}
               </h1>
               <p className="text-sm sm:text-base text-[#E7F1F9]/90 leading-relaxed">
-                {featuredStory.subtitle ||
-                  'Abra agora este gibi educativo da Shino School e leia deslizando as páginas como um livrinho de verdade!'}
+                Abra agora este gibi educativo da Shino School e leia deslizando
+                as páginas como um livrinho de verdade!
               </p>
               <div className="pt-1 flex flex-wrap items-center gap-3">
                 <button
@@ -126,11 +155,14 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                   className="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-sm sm:text-base inline-flex items-center gap-2 shadow-md transition-all whitespace-nowrap"
                 >
                   <BookOpen className="w-5 h-5" />
-                  Ler Agora Grátis
+                  {featuredStory.accessType === 'gratis'
+                    ? 'Ler Agora Grátis'
+                    : 'Abrir História'}
                 </button>
                 <span className="text-xs font-semibold text-[#E7F1F9]/80">
                   {featuredStory.category} · {featuredStory.ageRange} ·{' '}
-                  {featuredStory.pageCount} páginas
+                  {featuredStory.pageCount}{' '}
+                  {featuredStory.pageCount === 1 ? 'página' : 'páginas'}
                 </span>
               </div>
             </div>
@@ -149,28 +181,30 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
       )}
 
       {/* Interactive Category Filter Row */}
-      <section aria-label="Filtrar histórias por categoria">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          {categoryFilters.map((category) => {
-            const isActive = selectedCategory === category;
-            return (
-              <button
-                key={category}
-                type="button"
-                onClick={() => onSelectCategory(category)}
-                aria-pressed={isActive}
-                className={`min-h-[42px] px-4 py-2 rounded-full text-sm font-bold whitespace-nowrap shrink-0 transition-all border ${
-                  isActive
-                    ? 'bg-[#005EB2] dark:bg-[#FBD705] text-white dark:text-[#022359] border-[#005EB2] dark:border-[#FBD705] shadow-sm'
-                    : 'bg-white dark:bg-[#011536] text-[#022359] dark:text-[#E7F1F9] border-[#C4DCF2] dark:border-[#005EB2]/50 hover:border-[#005EB2] dark:hover:border-[#FBD705]'
-                }`}
-              >
-                {category}
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      {categories.length > 0 && (
+        <section aria-label="Filtrar histórias por categoria">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {categoryFilters.map((category) => {
+              const isActive = selectedCategory === category;
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  onClick={() => onSelectCategory(category)}
+                  aria-pressed={isActive}
+                  className={`min-h-[42px] px-4 py-2 rounded-full text-sm font-bold whitespace-nowrap shrink-0 transition-all border ${
+                    isActive
+                      ? 'bg-[#005EB2] dark:bg-[#FBD705] text-white dark:text-[#022359] border-[#005EB2] dark:border-[#FBD705] shadow-sm'
+                      : 'bg-white dark:bg-[#011536] text-[#022359] dark:text-[#E7F1F9] border-[#C4DCF2] dark:border-[#005EB2]/50 hover:border-[#005EB2] dark:hover:border-[#FBD705]'
+                  }`}
+                >
+                  {category}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Bookshelf Grid (3:4 Vertical Covers) */}
       <section aria-label="Estante de gibis e historinhas">
@@ -186,7 +220,39 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
           </span>
         </div>
 
-        {filteredStories.length === 0 ? (
+        {loadError ? (
+          <div className="rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/45 p-8 text-center space-y-3">
+            <BookOpen className="w-10 h-10 mx-auto text-[#FC2E5E]" />
+            <h3 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+              Não foi possível carregar a estante agora
+            </h3>
+            <p className="text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75 max-w-md mx-auto">
+              {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#005EB2] text-white font-bold text-sm inline-flex items-center gap-2 hover:bg-[#004c91] transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Tentar Novamente
+            </button>
+          </div>
+        ) : stories.length === 0 ? (
+          <div className="rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/45 p-8 sm:p-10 text-center space-y-3">
+            <div className="w-16 h-16 mx-auto rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] text-[#005EB2] dark:text-[#FBD705] flex items-center justify-center">
+              <BookOpen className="w-8 h-8" />
+            </div>
+            <h3 className="font-display text-xl font-bold text-[#022359] dark:text-[#E7F1F9]">
+              A Estante Shino Stories está sendo preparada!
+            </h3>
+            <p className="text-sm text-[#022359]/75 dark:text-[#E7F1F9]/80 max-w-md mx-auto leading-relaxed">
+              Ainda não há gibis publicados nesta biblioteca. Assim que a equipe
+              da Shino School enviar as primeiras historinhas, elas aparecerão
+              automaticamente por aqui!
+            </p>
+          </div>
+        ) : filteredStories.length === 0 ? (
           <div className="rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/40 p-8 text-center">
             <BookOpen className="w-10 h-10 mx-auto text-[#005EB2] dark:text-[#FBD705] opacity-75" />
             <h3 className="mt-3 font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
@@ -207,7 +273,12 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
             {filteredStories.map((story) => {
-              const unlocked = canReadStory(story, passState);
+              const unlocked = canReadStory(
+                story,
+                passState,
+                new Date(),
+                studentSession
+              );
               const isFree = story.accessType === 'gratis';
 
               return (
@@ -250,7 +321,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                       )}
                     </div>
 
-                    {/* Subtle locked overlay icon on bottom-right when locked */}
+                    {/* Subtle locked overlay icon when locked */}
                     {!unlocked && (
                       <div
                         aria-hidden="true"
@@ -263,7 +334,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                     )}
                   </div>
 
-                  {/* Clean Card Metadata (No Pill Sandwich) */}
+                  {/* Clean Card Metadata */}
                   <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between">
                     <h3 className="font-display font-bold text-sm sm:text-base leading-snug text-[#022359] dark:text-[#E7F1F9] line-clamp-2">
                       {story.title}

@@ -7,6 +7,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 export interface ParsedPdfSummary {
   pageCount: number;
   coverDataUrl: string;
+  coverBlob: Blob;
 }
 
 export async function closePdfDocument(
@@ -28,14 +29,29 @@ export async function closePdfDocument(
   }
 }
 
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality = 0.88): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Não foi possível gerar a imagem da capa (JPEG).'));
+        }
+      },
+      'image/jpeg',
+      quality
+    );
+  });
+}
+
 /**
- * Loads a PDF ArrayBuffer, counts its pages, and renders Page 1 into a JPEG Data URL
- * to serve as the automatic book cover on the Shino Story shelf.
+ * Loads a PDF ArrayBuffer, counts its pages, and renders Page 1 into a JPEG Blob + Data URL
+ * to serve as the automatic book cover in Supabase Storage ("comics" bucket).
  */
 export async function extractPdfMetadataAndCover(
   buffer: ArrayBuffer
 ): Promise<ParsedPdfSummary> {
-  // Clone buffer so pdfjs worker transfer never detaches the buffer we persist to IndexedDB
   const dataCopy = new Uint8Array(buffer.slice(0));
   const loadingTask = pdfjsLib.getDocument({ data: dataCopy });
   const pdf = await loadingTask.promise;
@@ -64,7 +80,8 @@ export async function extractPdfMetadataAndCover(
     }).promise;
 
     const coverDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-    return { pageCount, coverDataUrl };
+    const coverBlob = await canvasToJpegBlob(canvas, 0.88);
+    return { pageCount, coverDataUrl, coverBlob };
   } finally {
     await closePdfDocument(pdf);
     try {
@@ -81,6 +98,27 @@ export async function openPdfDocument(
   const dataCopy = new Uint8Array(buffer.slice(0));
   const loadingTask = pdfjsLib.getDocument({ data: dataCopy });
   return loadingTask.promise;
+}
+
+/**
+ * Downloads a PDF from a validated http(s) URL (such as Supabase Storage public URL)
+ * and opens it with PDF.js without exposing a direct download UI.
+ */
+export async function openPdfDocumentFromUrl(
+  url: string
+): Promise<pdfjsLib.PDFDocumentProxy> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('URL de PDF inválida.');
+  }
+  const response = await fetch(parsed.toString(), { mode: 'cors' });
+  if (!response.ok) {
+    throw new Error(
+      `Não foi possível carregar o PDF (código ${response.status}).`
+    );
+  }
+  const buffer = await response.arrayBuffer();
+  return openPdfDocument(buffer);
 }
 
 /**

@@ -1,17 +1,19 @@
 import React from 'react';
-import { Lock, Sparkles, X, CheckCircle2 } from 'lucide-react';
+import { Lock, QrCode, X, CheckCircle2, Mail } from 'lucide-react';
 import type { Story } from '../types/story';
 import { StoryCoverArt } from './StoryCoverArt';
 
 interface LockedStoryModalProps {
   story: Story | null;
   onClose: () => void;
+  onOpenLogin: () => void;
   onGoToPass: () => void;
 }
 
 export const LockedStoryModal: React.FC<LockedStoryModalProps> = ({
   story,
   onClose,
+  onOpenLogin,
   onGoToPass,
 }) => {
   if (!story) return null;
@@ -57,9 +59,9 @@ export const LockedStoryModal: React.FC<LockedStoryModalProps> = ({
                 {story.category} · {story.ageRange}
               </p>
               <p className="mt-2 text-sm text-[#022359]/85 dark:text-[#E7F1F9]/90 leading-snug">
-                Libere este gibi e toda a biblioteca Shino Stories com o{' '}
+                Entre com seu e-mail de aluno ou libere toda a biblioteca com o{' '}
                 <strong className="text-[#005EB2] dark:text-[#FBD705]">
-                  Passe Shino Stories (6 Meses no Pix)
+                  Passe Shino Stories
                 </strong>
                 !
               </p>
@@ -80,16 +82,24 @@ export const LockedStoryModal: React.FC<LockedStoryModalProps> = ({
           <div className="mt-5 flex flex-col gap-2.5">
             <button
               type="button"
-              onClick={onGoToPass}
-              className="w-full min-h-[48px] rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-base flex items-center justify-center gap-2 shadow-md transition-all"
+              onClick={onOpenLogin}
+              className="w-full min-h-[48px] px-4 rounded-2xl bg-[#005EB2] hover:bg-[#004c91] active:scale-[0.98] text-white font-display font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm transition-all"
             >
-              <Sparkles className="w-5 h-5" />
-              Liberar Passe Shino Stories (Pix)
+              <Mail className="w-5 h-5 shrink-0" />
+              Já tenho acesso (Entrar com meu e-mail)
+            </button>
+            <button
+              type="button"
+              onClick={onGoToPass}
+              className="w-full min-h-[48px] px-4 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-base flex items-center justify-center gap-2 shadow-md transition-all"
+            >
+              <QrCode className="w-5 h-5 shrink-0" />
+              Ativar Passe Pix
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="w-full min-h-[44px] rounded-xl text-sm font-bold text-[#022359]/75 dark:text-[#E7F1F9]/75 hover:bg-[#E7F1F9] dark:hover:bg-[#022359] transition-colors"
+              className="w-full min-h-[42px] rounded-xl text-sm font-bold text-[#022359]/75 dark:text-[#E7F1F9]/75 hover:bg-[#E7F1F9] dark:hover:bg-[#022359] transition-colors"
             >
               Continuar no Modo Gratuito
             </button>

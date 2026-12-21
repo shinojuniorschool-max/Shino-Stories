@@ -26,12 +26,11 @@ import type {
   StoryCategory,
   StudentAccess,
 } from '../types/story';
+import type { UploadStoryInput } from '../services/storageService';
 import {
   canDeleteCategory,
   countStoriesByCategory,
   formatDateBR,
-  getDefaultAccessUntilDate,
-  getStudentAccessStatus,
   hashAdminPin,
   isValidEmail,
   normalizeCategoryName,
@@ -44,31 +43,38 @@ import { extractPdfMetadataAndCover } from '../services/pdfService';
 import { StoryCoverArt } from './StoryCoverArt';
 
 const PERSONAL_PIN_HASH_STORAGE_KEY = 'shino_stories_admin_pin_hash_v1';
+const MAX_PDF_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 interface AdminViewProps {
+  isSupabaseReady: boolean;
   stories: Story[];
   categories: CategoryItem[];
   students: StudentAccess[];
-  onAddPdfStory: (story: Story, pdfBuffer: ArrayBuffer) => Promise<void>;
+  onUploadPdfStory: (input: UploadStoryInput) => Promise<void>;
   onToggleStoryAccess: (storyId: string) => Promise<void>;
-  onDeleteStory: (storyId: string) => Promise<void>;
+  onDeleteStory: (story: Story) => Promise<void>;
   onPreviewStory: (story: Story) => void;
   onAddCategory: (name: string) => Promise<void>;
   onRenameCategory: (categoryId: string, newName: string) => Promise<void>;
   onDeleteCategory: (categoryId: string) => Promise<void>;
-  onAddStudent: (email: string, acessoAte: string) => void;
-  onToggleStudentActive: (studentId: string) => void;
-  onDeleteStudent: (studentId: string) => void;
+  onAddStudent: (
+    email: string,
+    name: string,
+    hasPass: boolean
+  ) => Promise<void>;
+  onToggleStudentPass: (studentId: string) => Promise<void>;
+  onDeleteStudent: (studentId: string) => Promise<void>;
   onExitAdmin?: () => void;
 }
 
 type AdminSubTab = 'upload' | 'categorias' | 'alunos';
 
 export const AdminView: React.FC<AdminViewProps> = ({
+  isSupabaseReady,
   stories,
   categories,
   students,
-  onAddPdfStory,
+  onUploadPdfStory,
   onToggleStoryAccess,
   onDeleteStory,
   onPreviewStory,
@@ -76,7 +82,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onRenameCategory,
   onDeleteCategory,
   onAddStudent,
-  onToggleStudentActive,
+  onToggleStudentPass,
   onDeleteStudent,
   onExitAdmin,
 }) => {
@@ -105,7 +111,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   // Upload PDF Form State
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<StoryCategory>(
-    () => categories[0]?.name ?? 'Gibis da Luísa'
+    () => categories[0]?.name ?? ''
   );
   const [ageRange, setAgeRange] = useState<AgeRange>('5-7 anos');
   const [accessType, setAccessType] = useState<AccessType>('exclusivo');
@@ -118,6 +124,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [confirmDeleteStoryId, setConfirmDeleteStoryId] = useState<
     string | null
   >(null);
+  const [busyStoryId, setBusyStoryId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Dynamic Categories Management State
@@ -135,17 +142,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
     string | null
   >(null);
 
-  // Student Access Form State
+  // Student Access Form State (matches Supabase "students" table: email, name, has_pass)
+  const [studentName, setStudentName] = useState('');
   const [studentEmail, setStudentEmail] = useState('');
-  const [studentAccessUntil, setStudentAccessUntil] = useState(() =>
-    getDefaultAccessUntilDate(new Date(), 6)
-  );
+  const [studentHasPass, setStudentHasPass] = useState(true);
+  const [savingStudent, setSavingStudent] = useState(false);
+  const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<
+    string | null
+  >(null);
   const [studentFeedback, setStudentFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
 
-  // Keep PDF upload category select synchronized when categories are added, renamed, or deleted
+  // Keep PDF upload category select synchronized when categories change
   useEffect(() => {
     if (categories.length === 0) {
       setCategory('');
@@ -228,6 +238,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       });
       return;
     }
+    if (file.size > MAX_PDF_SIZE_BYTES) {
+      setSelectedFile(null);
+      setUploadFeedback({
+        type: 'error',
+        message: 'O arquivo PDF ultrapassa o limite máximo de 50 MB.',
+      });
+      return;
+    }
     setSelectedFile(file);
     if (!title.trim()) {
       const cleanName = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
@@ -265,23 +283,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setUploading(true);
     try {
       const arrayBuffer = await selectedFile.arrayBuffer();
-      const { pageCount, coverDataUrl } =
+      const { pageCount, coverBlob } =
         await extractPdfMetadataAndCover(arrayBuffer);
 
-      const newStory: Story = {
-        id: `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      await onUploadPdfStory({
         title: title.trim(),
         category,
         ageRange,
-        accessType,
-        sourceType: 'pdf',
-        coverDataUrl,
+        isFree: accessType === 'gratis',
         pageCount,
-        createdAt: new Date().toISOString(),
-      };
+        pdfFile: selectedFile,
+        coverBlob,
+      });
 
-      await onAddPdfStory(newStory, arrayBuffer);
-
+      const savedTitle = title.trim();
       setTitle('');
       setSelectedFile(null);
       if (fileInputRef.current) {
@@ -289,27 +304,75 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
       setUploadFeedback({
         type: 'success',
-        message: `História "${newStory.title}" (${pageCount} ${
+        message: `História "${savedTitle}" (${pageCount} ${
           pageCount === 1 ? 'página' : 'páginas'
-        }) salva no IndexedDB com capa extraída da Página 1!`,
+        }) publicada no Supabase com PDF e capa da Página 1!`,
       });
     } catch (err) {
       setUploadFeedback({
         type: 'error',
         message:
           err instanceof Error
-            ? `Erro ao processar o PDF: ${err.message}`
-            : 'Não foi possível ler este arquivo PDF.',
+            ? err.message
+            : 'Não foi possível enviar o arquivo PDF para o Supabase.',
       });
     } finally {
       setUploading(false);
     }
   };
 
-  const handleAddStudentSubmit = (e: React.FormEvent) => {
+  const handleToggleStoryAccessClick = async (storyId: string) => {
+    setUploadFeedback(null);
+    setBusyStoryId(storyId);
+    try {
+      await onToggleStoryAccess(storyId);
+    } catch (err) {
+      setUploadFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao atualizar acesso da história.',
+      });
+    } finally {
+      setBusyStoryId(null);
+    }
+  };
+
+  const handleDeleteStoryConfirm = async (story: Story) => {
+    setUploadFeedback(null);
+    setBusyStoryId(story.id);
+    try {
+      await onDeleteStory(story);
+      setConfirmDeleteStoryId(null);
+      setUploadFeedback({
+        type: 'success',
+        message: `História "${story.title}" removida do banco e do Storage.`,
+      });
+    } catch (err) {
+      setUploadFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao excluir história do Supabase.',
+      });
+    } finally {
+      setBusyStoryId(null);
+    }
+  };
+
+  const handleAddStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setStudentFeedback(null);
 
+    if (!studentName.trim()) {
+      setStudentFeedback({
+        type: 'error',
+        message: 'Informe o nome do aluno ou responsável.',
+      });
+      return;
+    }
     if (!isValidEmail(studentEmail)) {
       setStudentFeedback({
         type: 'error',
@@ -317,21 +380,65 @@ export const AdminView: React.FC<AdminViewProps> = ({
       });
       return;
     }
-    if (!studentAccessUntil) {
+
+    setSavingStudent(true);
+    try {
+      await onAddStudent(
+        studentEmail.trim().toLowerCase(),
+        studentName.trim(),
+        studentHasPass
+      );
+      setStudentName('');
+      setStudentEmail('');
+      setStudentHasPass(true);
+      setStudentFeedback({
+        type: 'success',
+        message: 'Aluno salvo na tabela students do Supabase!',
+      });
+    } catch (err) {
       setStudentFeedback({
         type: 'error',
-        message: 'Defina a data de validade do acesso.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível cadastrar o aluno.',
       });
-      return;
+    } finally {
+      setSavingStudent(false);
     }
+  };
 
-    onAddStudent(studentEmail.trim().toLowerCase(), studentAccessUntil);
-    setStudentEmail('');
-    setStudentAccessUntil(getDefaultAccessUntilDate(new Date(), 6));
-    setStudentFeedback({
-      type: 'success',
-      message: 'Aluno cadastrado com acesso ativo por 6 meses!',
-    });
+  const handleToggleStudentPassClick = async (studentId: string) => {
+    setStudentFeedback(null);
+    try {
+      await onToggleStudentPass(studentId);
+    } catch (err) {
+      setStudentFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao atualizar passe do aluno.',
+      });
+    }
+  };
+
+  const handleDeleteStudentConfirm = async (student: StudentAccess) => {
+    setStudentFeedback(null);
+    try {
+      await onDeleteStudent(student.id);
+      setConfirmDeleteStudentId(null);
+      setStudentFeedback({
+        type: 'success',
+        message: `Aluno ${student.email} removido com sucesso.`,
+      });
+    } catch (err) {
+      setStudentFeedback({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Erro ao remover aluno.',
+      });
+    }
   };
 
   const handleAddCategorySubmit = async (e: React.FormEvent) => {
@@ -354,12 +461,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setNewCategoryName('');
       setCategoryFeedback({
         type: 'success',
-        message: `Categoria "${cleanName}" adicionada com sucesso! Ela já aparece na Estante e no formulário de PDF.`,
+        message: `Categoria "${cleanName}" salva no Supabase! Ela já aparece na Estante e no formulário de PDF.`,
       });
-    } catch {
+    } catch (err) {
       setCategoryFeedback({
         type: 'error',
-        message: 'Não foi possível salvar a nova categoria. Tente novamente.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível salvar a nova categoria.',
       });
     } finally {
       setSavingCategory(false);
@@ -410,10 +520,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
               } automaticamente.`
             : `Categoria renomeada para "${cleanName}" com sucesso.`,
       });
-    } catch {
+    } catch (err) {
       setCategoryFeedback({
         type: 'error',
-        message: 'Não foi possível renomear a categoria.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível renomear a categoria.',
       });
     } finally {
       setSavingCategory(false);
@@ -449,12 +562,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setConfirmDeleteCategoryId(null);
       setCategoryFeedback({
         type: 'success',
-        message: `Categoria "${cat.name}" excluída com sucesso.`,
+        message: `Categoria "${cat.name}" excluída da tabela categories.`,
       });
-    } catch {
+    } catch (err) {
       setCategoryFeedback({
         type: 'error',
-        message: 'Não foi possível excluir a categoria.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível excluir a categoria.',
       });
     } finally {
       setSavingCategory(false);
@@ -479,7 +595,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75">
               {needsFirstRunSetup
                 ? 'Defina seu PIN pessoal para proteger o painel (ou configure a variável VITE_ADMIN_PIN).'
-                : 'Digite o PIN administrativo para subir PDFs e gerenciar acessos dos alunos.'}
+                : 'Digite o PIN administrativo para gerenciar PDFs, categorias e acessos dos alunos.'}
             </p>
           </div>
 
@@ -569,14 +685,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   return (
     <div className="space-y-6 pb-8">
-      {/* Admin Header & Sub-Tabs */}
+      {/* Admin Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#E7F1F9]">
             Painel Admin
           </h1>
           <p className="text-xs sm:text-sm font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/75">
-            Gestão de gibis em PDF (IndexedDB) e acessos dos alunos
+            Gestão de gibis (PDFs e capas no Supabase), categorias e acessos dos
+            alunos
           </p>
         </div>
         <button
@@ -588,6 +705,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
           Bloquear PIN
         </button>
       </div>
+
+      {/* Warning when Supabase env vars are missing */}
+      {!isSupabaseReady && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#FC2E5E]/15 border border-[#FC2E5E]/50 p-4 text-xs sm:text-sm font-bold text-[#C50606] dark:text-[#FBD705] flex items-start gap-2.5"
+        >
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-[#FC2E5E]" />
+          <div>
+            <p>Supabase ainda não configurado neste ambiente.</p>
+            <p className="mt-0.5 font-semibold text-[#022359]/80 dark:text-[#E7F1F9]/85">
+              Adicione <code className="font-mono">VITE_SUPABASE_URL</code> e{' '}
+              <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> nas
+              variáveis de ambiente para salvar histórias, categorias e alunos.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Sub-navigation Tabs */}
       <div
@@ -714,7 +849,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               </div>
 
-              {/* Access Type Switch: Grátis vs Exclusivo (Passe Ativo) */}
+              {/* Access Type Switch: Grátis vs Exclusivo */}
               <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50 p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
@@ -723,7 +858,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75">
                     {accessType === 'gratis'
                       ? 'Grátis — aberto para todas as crianças'
-                      : 'Exclusivo — liberado no Passe Ativo'}
+                      : 'Exclusivo — liberado para alunos com Passe Ativo'}
                   </p>
                 </div>
                 <button
@@ -775,8 +910,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </p>
                   ) : (
                     <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/65">
-                      A Página 1 será extraída automaticamente como capa na
-                      estante.
+                      O PDF e a capa (Página 1) serão salvos no bucket{' '}
+                      <span className="font-mono">comics</span> do Supabase.
                     </p>
                   )}
                 </div>
@@ -808,7 +943,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {uploading ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    Extraindo capa e salvando PDF...
+                    Enviando capa e PDF para o Supabase...
                   </>
                 ) : (
                   <>
@@ -833,13 +968,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             {stories.length === 0 ? (
               <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
-                Nenhuma história cadastrada ainda.
+                Nenhuma história publicada no Supabase ainda. Envie o primeiro
+                PDF ao lado!
               </p>
             ) : (
               <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
                 {stories.map((story) => {
                   const isFree = story.accessType === 'gratis';
                   const isConfirming = confirmDeleteStoryId === story.id;
+                  const isBusy = busyStoryId === story.id;
+
                   return (
                     <div
                       key={story.id}
@@ -855,8 +993,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           </p>
                           <p className="text-xs font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/70 truncate">
                             {story.category} · {story.ageRange} ·{' '}
-                            {story.sourceType === 'pdf' ? 'PDF Real' : 'Demo'} (
-                            {story.pageCount} pág.)
+                            {story.pageCount}{' '}
+                            {story.pageCount === 1 ? 'pág.' : 'págs.'}
                           </p>
                         </div>
                       </div>
@@ -874,11 +1012,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => onToggleStoryAccess(story.id)}
+                          disabled={isBusy}
+                          onClick={() => handleToggleStoryAccessClick(story.id)}
                           aria-label={`Alternar acesso de ${story.title}, atualmente ${
                             isFree ? 'Grátis' : 'Exclusivo'
                           }`}
-                          className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold transition-colors whitespace-nowrap ${
+                          className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold transition-colors whitespace-nowrap disabled:opacity-60 ${
                             isFree
                               ? 'bg-[#16A34A] text-white hover:bg-[#15803D]'
                               : 'bg-[#FC2E5E] text-white hover:bg-[#e11d48]'
@@ -891,17 +1030,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={async () => {
-                                await onDeleteStory(story.id);
-                                setConfirmDeleteStoryId(null);
-                              }}
+                              disabled={isBusy}
+                              onClick={() => handleDeleteStoryConfirm(story)}
                               aria-label={`Confirmar exclusão de ${story.title}`}
-                              className="min-h-[38px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold"
+                              className="min-h-[38px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold disabled:opacity-60"
                             >
-                              Excluir
+                              {isBusy ? 'Excluindo...' : 'Excluir'}
                             </button>
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() => setConfirmDeleteStoryId(null)}
                               className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-xs font-bold"
                             >
@@ -911,9 +1049,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         ) : (
                           <button
                             type="button"
+                            disabled={isBusy}
                             onClick={() => setConfirmDeleteStoryId(story.id)}
                             aria-label={`Excluir história ${story.title}`}
-                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
+                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors disabled:opacity-60"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -928,7 +1067,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 2: Manage Dynamic Categories */}
+      {/* SUB-TAB 2: Manage Dynamic Categories ("categories" table) */}
       {activeSubTab === 'categorias' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Add Category Form */}
@@ -938,8 +1077,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Gerenciar Categorias
               </h2>
               <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/70">
-                Crie novos temas para a Estante, aba Categorias e upload de
-                PDFs. Salvo localmente com serviço preparado para Supabase.
+                Crie, edite ou exclua temas diretamente na tabela{' '}
+                <span className="font-mono">categories</span> do Supabase.
               </p>
             </div>
 
@@ -955,7 +1094,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   id="new-category-name"
                   type="text"
                   maxLength={40}
-                  placeholder="Ex.: Ciências, Artes, Aventuras..."
+                  placeholder="Ex.: Gibis da Luísa, Inglês, Ciências..."
                   value={newCategoryName}
                   onChange={(e) => {
                     setNewCategoryName(e.target.value);
@@ -1008,7 +1147,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             {categories.length === 0 ? (
               <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
-                Nenhuma categoria cadastrada ainda.
+                Nenhuma categoria cadastrada na tabela categories ainda.
               </p>
             ) : (
               <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
@@ -1140,21 +1279,40 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 3: Manage Students / Acessos */}
+      {/* SUB-TAB 3: Manage Students / Acessos ("students" table) */}
       {activeSubTab === 'alunos' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Add Student Form */}
           <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
             <div>
               <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
-                Liberar Acesso Manual
+                Liberar Acesso do Aluno
               </h2>
               <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/70">
-                Estrutura pronta para sincronizar com Supabase + Webhook Asaas.
+                Salvo na tabela <span className="font-mono">students</span> do
+                Supabase. Alunos com Passe Ativo liberam todos os livros ao
+                entrar pelo e-mail.
               </p>
             </div>
 
             <form onSubmit={handleAddStudentSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="student-name"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                >
+                  Nome do Aluno / Responsável
+                </label>
+                <input
+                  id="student-name"
+                  type="text"
+                  placeholder="Ex.: Família da Luísa"
+                  value={studentName}
+                  onChange={(e) => setStudentName(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                />
+              </div>
+
               <div>
                 <label
                   htmlFor="student-email"
@@ -1172,35 +1330,50 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="student-acesso-ate"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50 p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
+                    Passe Ativo (has_pass)
+                  </p>
+                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75">
+                    {studentHasPass
+                      ? 'Liberado — acessa todos os livros exclusivos'
+                      : 'Inativo — apenas livros gratuitos'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={studentHasPass}
+                  aria-label="Alternar status inicial do Passe do aluno"
+                  onClick={() => setStudentHasPass((prev) => !prev)}
+                  className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                    studentHasPass
+                      ? 'bg-[#16A34A]'
+                      : 'bg-[#94A3B8] dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50'
+                  }`}
                 >
-                  Validade do Passe (acesso_ate • +6 meses)
-                </label>
-                <input
-                  id="student-acesso-ate"
-                  type="date"
-                  value={studentAccessUntil}
-                  onChange={(e) => setStudentAccessUntil(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold tabular-nums text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
-                />
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                      studentHasPass ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
 
               {studentFeedback && (
                 <div
                   role="alert"
-                  className={`rounded-xl p-3 text-xs font-bold flex items-center gap-2 ${
+                  className={`rounded-xl p-3 text-xs font-bold flex items-start gap-2 ${
                     studentFeedback.type === 'success'
                       ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80]'
                       : 'bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E]'
                   }`}
                 >
                   {studentFeedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   )}
                   <span>{studentFeedback.message}</span>
                 </div>
@@ -1208,10 +1381,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
               <button
                 type="submit"
-                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                disabled={savingStudent}
+                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#022359] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
               >
-                <UserPlus className="w-5 h-5" />
-                Cadastrar Aluno (+6 Meses)
+                {savingStudent ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    Salvando aluno...
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-5 h-5" />
+                    Cadastrar Aluno
+                  </>
+                )}
               </button>
             </form>
           </section>
@@ -1223,43 +1406,41 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Alunos e Acessos
               </h2>
               <span className="text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
-                {students.length} registros
+                {students.length}{' '}
+                {students.length === 1 ? 'registro' : 'registros'}
               </span>
             </div>
 
             {students.length === 0 ? (
               <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
-                Nenhum aluno cadastrado ainda.
+                Nenhum aluno cadastrado na tabela students ainda.
               </p>
             ) : (
               <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
                 {students.map((student) => {
-                  const status = getStudentAccessStatus(student);
+                  const isConfirming = confirmDeleteStudentId === student.id;
                   return (
                     <div
                       key={student.id}
                       className="py-3.5 first:pt-0 last:pb-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
+                        <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
+                          {student.name || 'Aluno Shino School'}
+                        </p>
+                        <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75 truncate">
                           {student.email}
                         </p>
-                        <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/70 tabular-nums">
-                          acesso_ate: {formatDateBR(student.acesso_ate)} ·{' '}
+                        <p className="mt-0.5 text-[11px] font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/65 tabular-nums">
+                          Cadastrado em {formatDateBR(student.createdAt)} ·{' '}
                           <span
                             className={
-                              status === 'ativo'
+                              student.hasPass
                                 ? 'text-[#15803D] dark:text-[#4ADE80] font-extrabold'
-                                : status === 'pausado'
-                                ? 'text-[#B45309] dark:text-[#FBD705] font-extrabold'
                                 : 'text-[#C50606] dark:text-[#FC2E5E] font-extrabold'
                             }
                           >
-                            {status === 'ativo'
-                              ? 'Ativo'
-                              : status === 'pausado'
-                              ? 'Pausado'
-                              : 'Vencido'}
+                            {student.hasPass ? 'Passe Ativo' : 'Sem Passe'}
                           </span>
                         </p>
                       </div>
@@ -1268,32 +1449,60 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <button
                           type="button"
                           role="switch"
-                          aria-checked={student.ativo}
+                          aria-checked={student.hasPass}
                           aria-label={`${
-                            student.ativo ? 'Pausar' : 'Ativar'
-                          } acesso de ${student.email}`}
-                          onClick={() => onToggleStudentActive(student.id)}
+                            student.hasPass ? 'Desativar' : 'Ativar'
+                          } passe de ${student.email}`}
+                          onClick={() =>
+                            handleToggleStudentPassClick(student.id)
+                          }
                           className={`relative w-12 h-7 rounded-full transition-colors ${
-                            student.ativo
+                            student.hasPass
                               ? 'bg-[#16A34A]'
                               : 'bg-[#94A3B8] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50'
                           }`}
                         >
                           <span
                             className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-                              student.ativo ? 'translate-x-5' : 'translate-x-0'
+                              student.hasPass
+                                ? 'translate-x-5'
+                                : 'translate-x-0'
                             }`}
                           />
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => onDeleteStudent(student.id)}
-                          aria-label={`Remover aluno ${student.email}`}
-                          className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isConfirming ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteStudentConfirm(student)
+                              }
+                              aria-label={`Confirmar remoção de ${student.email}`}
+                              className="min-h-[38px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold"
+                            >
+                              Excluir
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteStudentId(null)}
+                              className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-xs font-bold"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteStudentId(student.id)
+                            }
+                            aria-label={`Remover aluno ${student.email}`}
+                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

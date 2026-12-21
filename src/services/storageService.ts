@@ -1,391 +1,617 @@
 import type {
+  AgeRange,
   CategoryItem,
   PassState,
   Story,
   StudentAccess,
+  StudentSession,
 } from '../types/story';
-import { SEED_STORIES } from '../data/seedStories';
 import {
   createFreeModePass,
-  getDefaultAccessUntilDate,
+  escapeLikePattern,
+  extractStoragePathFromPublicUrl,
+  isValidEmail,
   normalizeCategoryName,
+  slugifyFilename,
 } from '../utils/accessRules';
+import {
+  COMICS_BUCKET,
+  getSupabaseClient,
+  isSupabaseConfigured,
+  requireSupabaseClient,
+} from './supabaseClient';
 
 /**
- * Storage Service Layer — Shino Stories
+ * Storage Service Layer — Shino Stories (Supabase)
  * =====================================================================
- * Etapa 1 (atual): IndexedDB (histórias, PDFs binários, categorias) +
- * localStorage (estado do Passe Pix e acessos manuais de alunos).
- *
- * Etapa 2 (migração para Supabase + Webhook Asaas):
- * Implemente a interface `IStorageService` abaixo usando `@supabase/supabase-js`:
- *  - stories     -> tabela `stories` + bucket `comics` (PDFs + capas)
- *  - categories  -> tabela `categories` (id, name, description, created_at)
- *  - passState   -> tabela `user_passes` atualizada via Webhook do Asaas
- *  - students    -> tabela `student_access`
+ * Conectado diretamente ao Supabase:
+ *  - Bucket Storage público: "comics" (PDFs + capas da Página 1)
+ *  - Tabela "categories": id, name, created_at
+ *  - Tabela "stories": id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at
+ *  - Tabela "students": id, email, name, has_pass, created_at
  */
 
-export interface IStorageService {
-  // Stories & PDFs
-  loadStories(): Promise<Story[]>;
-  savePdfStory(story: Story, pdfBuffer: ArrayBuffer): Promise<void>;
-  updateStory(story: Story): Promise<void>;
-  deleteStory(storyId: string): Promise<void>;
-  getPdfBuffer(storyId: string): Promise<ArrayBuffer | null>;
+export interface UploadStoryInput {
+  title: string;
+  category: string;
+  ageRange: AgeRange;
+  isFree: boolean;
+  pageCount: number;
+  pdfFile: File;
+  coverBlob: Blob;
+}
 
-  // Dynamic Categories
+export type StudentLoginResult =
+  | { status: 'ok'; session: StudentSession }
+  | { status: 'no_pass'; student: StudentAccess }
+  | { status: 'not_found' }
+  | { status: 'error'; message: string };
+
+interface StoryRow {
+  id: string;
+  title: string;
+  category: string;
+  age_range: string | null;
+  is_free: boolean | null;
+  pdf_url: string | null;
+  cover_url: string | null;
+  page_count: number | null;
+  created_at: string | null;
+}
+
+interface CategoryRow {
+  id: string;
+  name: string;
+  created_at: string | null;
+}
+
+interface StudentRow {
+  id: string;
+  email: string;
+  name: string | null;
+  has_pass: boolean | null;
+  created_at: string | null;
+}
+
+const PASS_STORAGE_KEY = 'shino_story_pass_state_v1';
+const STUDENT_SESSION_KEY = 'shino_stories_student_session_v1';
+
+function mapStoryRow(row: StoryRow): Story {
+  const isFree = Boolean(row.is_free);
+  const ageRange: AgeRange =
+    row.age_range === '8-10 anos' ? '8-10 anos' : '5-7 anos';
+  return {
+    id: String(row.id),
+    title: row.title,
+    category: row.category,
+    ageRange,
+    isFree,
+    accessType: isFree ? 'gratis' : 'exclusivo',
+    pdfUrl: row.pdf_url ?? '',
+    coverUrl: row.cover_url ?? '',
+    pageCount: Math.max(1, Number(row.page_count) || 1),
+    createdAt: row.created_at ?? new Date().toISOString(),
+  };
+}
+
+function mapCategoryRow(row: CategoryRow): CategoryItem {
+  return {
+    id: String(row.id),
+    name: row.name,
+    createdAt: row.created_at ?? new Date().toISOString(),
+  };
+}
+
+function mapStudentRow(row: StudentRow): StudentAccess {
+  return {
+    id: String(row.id),
+    email: row.email,
+    name: row.name?.trim() || '',
+    hasPass: Boolean(row.has_pass),
+    createdAt: row.created_at ?? new Date().toISOString(),
+  };
+}
+
+export interface IStorageService {
+  isConfigured(): boolean;
+
+  // Stories & Supabase Storage ("comics" bucket)
+  loadStories(): Promise<Story[]>;
+  uploadPdfStory(input: UploadStoryInput): Promise<Story>;
+  updateStoryAccess(storyId: string, isFree: boolean): Promise<Story>;
+  deleteStory(story: Story): Promise<void>;
+
+  // Dynamic Categories ("categories" table)
   loadCategories(): Promise<CategoryItem[]>;
-  addCategory(name: string, description?: string): Promise<CategoryItem>;
+  addCategory(name: string): Promise<CategoryItem>;
   renameCategory(
     categoryId: string,
     newName: string
   ): Promise<{ updatedCategory: CategoryItem; oldName: string } | null>;
   deleteCategory(categoryId: string): Promise<void>;
 
-  // Pix Pass & Student Access
+  // Students ("students" table) & Student Email Login Session
+  loadStudents(): Promise<StudentAccess[]>;
+  addStudent(
+    email: string,
+    name: string,
+    hasPass: boolean
+  ): Promise<StudentAccess>;
+  updateStudentPass(studentId: string, hasPass: boolean): Promise<StudentAccess>;
+  deleteStudent(studentId: string): Promise<void>;
+  loginStudentByEmail(email: string): Promise<StudentLoginResult>;
+  verifyStudentSession(session: StudentSession): Promise<StudentSession | null>;
+
+  // Browser session helpers (localStorage)
+  loadStudentSession(): StudentSession | null;
+  saveStudentSession(session: StudentSession): void;
+  clearStudentSession(): void;
+
+  // Local Pix Pass preview state
   loadPassState(): PassState;
   savePassState(pass: PassState): void;
-  loadStudents(): StudentAccess[];
-  saveStudents(students: StudentAccess[]): void;
-}
-
-const DB_NAME = 'shino_story_library_db';
-const DB_VERSION = 2; // v2 adds `categories` object store
-const STORE_STORIES = 'stories';
-const STORE_PDFS = 'pdf_files';
-const STORE_CATEGORIES = 'categories';
-
-const PASS_STORAGE_KEY = 'shino_story_pass_state_v1';
-const STUDENTS_STORAGE_KEY = 'shino_story_students_v1';
-const SEED_STORIES_KEY = 'shino_story_seeded_v1';
-const SEED_CATEGORIES_KEY = 'shino_stories_categories_seeded_v1';
-const CATEGORIES_FALLBACK_KEY = 'shino_stories_categories_fallback_v1';
-
-export const DEFAULT_CATEGORY_ITEMS: CategoryItem[] = [
-  {
-    id: 'cat-gibis-luisa',
-    name: 'Gibis da Luísa',
-    description:
-      'Aventuras divertidas de amizade, família, imaginação e descobertas do dia a dia.',
-    createdAt: '2026-01-01T10:00:00.000Z',
-  },
-  {
-    id: 'cat-ingles',
-    name: 'Inglês',
-    description:
-      'Primeiras palavras e expressões em inglês aprendidas brincando no método Shino School.',
-    createdAt: '2026-01-02T10:00:00.000Z',
-  },
-  {
-    id: 'cat-biblicas',
-    name: 'Bíblicas',
-    description:
-      'Histórias cheias de amor, coragem, bondade e valores para toda a família ler junta.',
-    createdAt: '2026-01-03T10:00:00.000Z',
-  },
-  {
-    id: 'cat-matematica',
-    name: 'Matemática',
-    description:
-      'Desafios lúdicos com números, formas e raciocínio lógico para crianças de 5 a 10 anos.',
-    createdAt: '2026-01-04T10:00:00.000Z',
-  },
-];
-
-const DEFAULT_STUDENTS: StudentAccess[] = [
-  {
-    id: 'student-demo-1',
-    email: 'familia.luisa@shinoschool.com.br',
-    acesso_ate: getDefaultAccessUntilDate(new Date(), 6),
-    ativo: true,
-    createdAt: '2026-01-15T12:00:00.000Z',
-  },
-  {
-    id: 'student-demo-2',
-    email: 'pedro.pais@exemplo.com.br',
-    acesso_ate: getDefaultAccessUntilDate(new Date(), 3),
-    ativo: false,
-    createdAt: '2026-01-20T14:30:00.000Z',
-  },
-];
-
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB indisponível neste navegador.'));
-      return;
-    }
-
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_STORIES)) {
-        db.createObjectStore(STORE_STORIES, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(STORE_PDFS)) {
-        db.createObjectStore(STORE_PDFS, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(STORE_CATEGORIES)) {
-        db.createObjectStore(STORE_CATEGORIES, { keyPath: 'id' });
-      }
-    };
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error('Erro ao abrir banco local IndexedDB.'));
-  });
-}
-
-function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () =>
-      reject(req.error ?? new Error('Erro na operação IndexedDB.'));
-  });
-}
-
-function waitForTx(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error('Erro na transação IndexedDB.'));
-    tx.onabort = () =>
-      reject(tx.error ?? new Error('Transação IndexedDB abortada.'));
-  });
-}
-
-function saveCategoriesFallback(categories: CategoryItem[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      CATEGORIES_FALLBACK_KEY,
-      JSON.stringify(categories)
-    );
-  } catch {
-    // Ignore storage error
-  }
-}
-
-function loadCategoriesFallback(): CategoryItem[] {
-  if (typeof window === 'undefined') return [...DEFAULT_CATEGORY_ITEMS];
-  try {
-    const raw = window.localStorage.getItem(CATEGORIES_FALLBACK_KEY);
-    if (!raw) return [...DEFAULT_CATEGORY_ITEMS];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0
-      ? parsed
-      : [...DEFAULT_CATEGORY_ITEMS];
-  } catch {
-    return [...DEFAULT_CATEGORY_ITEMS];
-  }
 }
 
 export const storageService: IStorageService = {
+  isConfigured(): boolean {
+    return isSupabaseConfigured;
+  },
+
   async loadStories(): Promise<Story[]> {
-    try {
-      const db = await openDatabase();
-      const tx = db.transaction(STORE_STORIES, 'readonly');
-      const store = tx.objectStore(STORE_STORIES);
-      const existing = (await idbRequest(store.getAll())) as Story[];
+    const supabase = getSupabaseClient();
+    if (!supabase) return [];
 
-      const alreadySeeded =
-        typeof window !== 'undefined' &&
-        window.localStorage.getItem(SEED_STORIES_KEY) === 'true';
+    const { data, error } = await supabase
+      .from('stories')
+      .select(
+        'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at'
+      )
+      .order('created_at', { ascending: false });
 
-      if (existing.length === 0 && !alreadySeeded) {
-        const writeTx = db.transaction(STORE_STORIES, 'readwrite');
-        const writeStore = writeTx.objectStore(STORE_STORIES);
-        for (const story of SEED_STORIES) {
-          writeStore.put(story);
-        }
-        await waitForTx(writeTx);
-        try {
-          window.localStorage.setItem(SEED_STORIES_KEY, 'true');
-        } catch {
-          // Ignore storage error
-        }
-        db.close();
-        return [...SEED_STORIES];
-      }
-
-      db.close();
-      return existing.sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-    } catch {
-      return [...SEED_STORIES];
+    if (error) {
+      throw new Error(`Erro ao carregar histórias: ${error.message}`);
     }
+
+    return ((data ?? []) as StoryRow[]).map(mapStoryRow);
   },
 
-  async savePdfStory(story: Story, pdfBuffer: ArrayBuffer): Promise<void> {
-    const db = await openDatabase();
-    const tx = db.transaction([STORE_STORIES, STORE_PDFS], 'readwrite');
-    tx.objectStore(STORE_STORIES).put(story);
-    tx.objectStore(STORE_PDFS).put({
-      id: story.id,
-      buffer: pdfBuffer,
-      updatedAt: new Date().toISOString(),
-    });
-    await waitForTx(tx);
-    db.close();
+  async uploadPdfStory(input: UploadStoryInput): Promise<Story> {
+    const supabase = requireSupabaseClient();
+    const slug = slugifyFilename(input.title);
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const pdfPath = `pdfs/${slug}-${stamp}.pdf`;
+    const coverPath = `covers/${slug}-${stamp}.jpg`;
+
+    // 1. Upload PDF file to public "comics" bucket
+    const { error: pdfUploadError } = await supabase.storage
+      .from(COMICS_BUCKET)
+      .upload(pdfPath, input.pdfFile, {
+        contentType: 'application/pdf',
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (pdfUploadError) {
+      throw new Error(
+        `Erro ao enviar o PDF para o Storage (${COMICS_BUCKET}): ${pdfUploadError.message}`
+      );
+    }
+
+    // 2. Upload Page 1 JPEG cover to public "comics" bucket
+    const { error: coverUploadError } = await supabase.storage
+      .from(COMICS_BUCKET)
+      .upload(coverPath, input.coverBlob, {
+        contentType: 'image/jpeg',
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (coverUploadError) {
+      // Roll back PDF upload so orphaned files are not left behind
+      await supabase.storage.from(COMICS_BUCKET).remove([pdfPath]);
+      throw new Error(
+        `Erro ao enviar a capa para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
+      );
+    }
+
+    const { data: pdfUrlData } = supabase.storage
+      .from(COMICS_BUCKET)
+      .getPublicUrl(pdfPath);
+    const { data: coverUrlData } = supabase.storage
+      .from(COMICS_BUCKET)
+      .getPublicUrl(coverPath);
+
+    // 3. Insert metadata row into "stories" table
+    const { data, error: insertError } = await supabase
+      .from('stories')
+      .insert({
+        title: input.title.trim(),
+        category: input.category,
+        age_range: input.ageRange,
+        is_free: input.isFree,
+        pdf_url: pdfUrlData.publicUrl,
+        cover_url: coverUrlData.publicUrl,
+        page_count: input.pageCount,
+      })
+      .select(
+        'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at'
+      )
+      .single();
+
+    if (insertError || !data) {
+      // Roll back both uploaded storage objects if DB insert fails
+      await supabase.storage.from(COMICS_BUCKET).remove([pdfPath, coverPath]);
+      throw new Error(
+        `Erro ao salvar história na tabela stories: ${
+          insertError?.message ?? 'resposta vazia'
+        }`
+      );
+    }
+
+    return mapStoryRow(data as StoryRow);
   },
 
-  async updateStory(story: Story): Promise<void> {
-    const db = await openDatabase();
-    const tx = db.transaction(STORE_STORIES, 'readwrite');
-    tx.objectStore(STORE_STORIES).put(story);
-    await waitForTx(tx);
-    db.close();
+  async updateStoryAccess(storyId: string, isFree: boolean): Promise<Story> {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from('stories')
+      .update({ is_free: isFree })
+      .eq('id', storyId)
+      .select(
+        'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at'
+      )
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Erro ao atualizar tipo de acesso da história: ${
+          error?.message ?? 'registro não encontrado'
+        }`
+      );
+    }
+
+    return mapStoryRow(data as StoryRow);
   },
 
-  async deleteStory(storyId: string): Promise<void> {
-    const db = await openDatabase();
-    const tx = db.transaction([STORE_STORIES, STORE_PDFS], 'readwrite');
-    tx.objectStore(STORE_STORIES).delete(storyId);
-    tx.objectStore(STORE_PDFS).delete(storyId);
-    await waitForTx(tx);
-    db.close();
-  },
+  async deleteStory(story: Story): Promise<void> {
+    const supabase = requireSupabaseClient();
 
-  async getPdfBuffer(storyId: string): Promise<ArrayBuffer | null> {
-    const db = await openDatabase();
-    const tx = db.transaction(STORE_PDFS, 'readonly');
-    const record = (await idbRequest(
-      tx.objectStore(STORE_PDFS).get(storyId)
-    )) as { id: string; buffer: ArrayBuffer } | undefined;
-    db.close();
-    return record?.buffer ?? null;
+    // 1. Delete from "stories" table
+    const { error: deleteRowError } = await supabase
+      .from('stories')
+      .delete()
+      .eq('id', story.id);
+
+    if (deleteRowError) {
+      throw new Error(
+        `Erro ao excluir história do banco: ${deleteRowError.message}`
+      );
+    }
+
+    // 2. Remove associated PDF and cover image from "comics" bucket
+    const pathsToRemove = [
+      extractStoragePathFromPublicUrl(story.pdfUrl, COMICS_BUCKET),
+      extractStoragePathFromPublicUrl(story.coverUrl, COMICS_BUCKET),
+    ].filter((p): p is string => Boolean(p));
+
+    if (pathsToRemove.length > 0) {
+      const { error: storageError } = await supabase.storage
+        .from(COMICS_BUCKET)
+        .remove(pathsToRemove);
+
+      if (storageError) {
+        throw new Error(
+          `História removida do banco, mas houve erro ao limpar arquivos no Storage: ${storageError.message}`
+        );
+      }
+    }
   },
 
   async loadCategories(): Promise<CategoryItem[]> {
-    try {
-      const db = await openDatabase();
-      const tx = db.transaction(STORE_CATEGORIES, 'readonly');
-      const existing = (await idbRequest(
-        tx.objectStore(STORE_CATEGORIES).getAll()
-      )) as CategoryItem[];
+    const supabase = getSupabaseClient();
+    if (!supabase) return [];
 
-      const alreadySeeded =
-        typeof window !== 'undefined' &&
-        window.localStorage.getItem(SEED_CATEGORIES_KEY) === 'true';
+    const { data, error } = await supabase
+      .from('categories')
+      .select('id, name, created_at')
+      .order('created_at', { ascending: true });
 
-      if (existing.length === 0 && !alreadySeeded) {
-        const writeTx = db.transaction(STORE_CATEGORIES, 'readwrite');
-        const store = writeTx.objectStore(STORE_CATEGORIES);
-        for (const cat of DEFAULT_CATEGORY_ITEMS) {
-          store.put(cat);
-        }
-        await waitForTx(writeTx);
-        try {
-          window.localStorage.setItem(SEED_CATEGORIES_KEY, 'true');
-        } catch {
-          // Ignore storage error
-        }
-        saveCategoriesFallback(DEFAULT_CATEGORY_ITEMS);
-        db.close();
-        return [...DEFAULT_CATEGORY_ITEMS];
-      }
-
-      db.close();
-      const sorted = existing.sort(
-        (a, b) =>
-          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-      );
-      saveCategoriesFallback(sorted);
-      return sorted;
-    } catch {
-      return loadCategoriesFallback();
+    if (error) {
+      throw new Error(`Erro ao carregar categorias: ${error.message}`);
     }
+
+    return ((data ?? []) as CategoryRow[]).map(mapCategoryRow);
   },
 
-  async addCategory(name: string, description?: string): Promise<CategoryItem> {
+  async addCategory(name: string): Promise<CategoryItem> {
+    const supabase = requireSupabaseClient();
     const cleanName = normalizeCategoryName(name);
-    const newItem: CategoryItem = {
-      id: `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: cleanName,
-      description:
-        description?.trim() ||
-        'Histórias e gibis educativos selecionados pela equipe Shino School.',
-      createdAt: new Date().toISOString(),
-    };
 
-    try {
-      const db = await openDatabase();
-      const tx = db.transaction(STORE_CATEGORIES, 'readwrite');
-      tx.objectStore(STORE_CATEGORIES).put(newItem);
-      await waitForTx(tx);
-      db.close();
-    } catch {
-      const current = loadCategoriesFallback();
-      saveCategoriesFallback([...current, newItem]);
+    const { data, error } = await supabase
+      .from('categories')
+      .insert({ name: cleanName })
+      .select('id, name, created_at')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Erro ao adicionar categoria: ${error?.message ?? 'resposta vazia'}`
+      );
     }
 
-    return newItem;
+    return mapCategoryRow(data as CategoryRow);
   },
 
   async renameCategory(
     categoryId: string,
     newName: string
   ): Promise<{ updatedCategory: CategoryItem; oldName: string } | null> {
+    const supabase = requireSupabaseClient();
     const cleanName = normalizeCategoryName(newName);
-    try {
-      const db = await openDatabase();
-      const tx = db.transaction([STORE_CATEGORIES, STORE_STORIES], 'readwrite');
-      const catStore = tx.objectStore(STORE_CATEGORIES);
-      const storyStore = tx.objectStore(STORE_STORIES);
 
-      const existingCat = (await idbRequest(
-        catStore.get(categoryId)
-      )) as CategoryItem | undefined;
+    const { data: existing, error: fetchError } = await supabase
+      .from('categories')
+      .select('id, name, created_at')
+      .eq('id', categoryId)
+      .maybeSingle();
 
-      if (!existingCat) {
-        db.close();
-        return null;
-      }
-
-      const oldName = existingCat.name;
-      const updatedCategory: CategoryItem = {
-        ...existingCat,
-        name: cleanName,
-      };
-      catStore.put(updatedCategory);
-
-      // Update all linked stories in the same atomic transaction
-      const allStories = (await idbRequest(storyStore.getAll())) as Story[];
-      for (const story of allStories) {
-        if (story.category === oldName) {
-          storyStore.put({ ...story, category: cleanName });
-        }
-      }
-
-      await waitForTx(tx);
-      db.close();
-      return { updatedCategory, oldName };
-    } catch {
-      const current = loadCategoriesFallback();
-      const target = current.find((c) => c.id === categoryId);
-      if (!target) return null;
-      const oldName = target.name;
-      const updatedCategory = { ...target, name: cleanName };
-      saveCategoriesFallback(
-        current.map((c) => (c.id === categoryId ? updatedCategory : c))
-      );
-      return { updatedCategory, oldName };
+    if (fetchError) {
+      throw new Error(`Erro ao localizar categoria: ${fetchError.message}`);
     }
+    if (!existing) return null;
+
+    const oldName = (existing as CategoryRow).name;
+
+    const { data: updated, error: updateError } = await supabase
+      .from('categories')
+      .update({ name: cleanName })
+      .eq('id', categoryId)
+      .select('id, name, created_at')
+      .single();
+
+    if (updateError || !updated) {
+      throw new Error(
+        `Erro ao renomear categoria: ${updateError?.message ?? 'resposta vazia'}`
+      );
+    }
+
+    // Propagate rename to linked stories in "stories" table
+    if (oldName !== cleanName) {
+      const { error: storiesError } = await supabase
+        .from('stories')
+        .update({ category: cleanName })
+        .eq('category', oldName);
+
+      if (storiesError) {
+        throw new Error(
+          `Categoria renomeada, mas falhou ao atualizar histórias vinculadas: ${storiesError.message}`
+        );
+      }
+    }
+
+    return {
+      updatedCategory: mapCategoryRow(updated as CategoryRow),
+      oldName,
+    };
   },
 
   async deleteCategory(categoryId: string): Promise<void> {
+    const supabase = requireSupabaseClient();
+    const { error } = await supabase
+      .from('categories')
+      .delete()
+      .eq('id', categoryId);
+
+    if (error) {
+      throw new Error(`Erro ao excluir categoria: ${error.message}`);
+    }
+  },
+
+  async loadStudents(): Promise<StudentAccess[]> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return [];
+
+    const { data, error } = await supabase
+      .from('students')
+      .select('id, email, name, has_pass, created_at')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new Error(`Erro ao carregar alunos: ${error.message}`);
+    }
+
+    return ((data ?? []) as StudentRow[]).map(mapStudentRow);
+  },
+
+  async addStudent(
+    email: string,
+    name: string,
+    hasPass: boolean
+  ): Promise<StudentAccess> {
+    const supabase = requireSupabaseClient();
+    const normalizedEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+
+    const { data, error } = await supabase
+      .from('students')
+      .insert({
+        email: normalizedEmail,
+        name: cleanName,
+        has_pass: hasPass,
+      })
+      .select('id, email, name, has_pass, created_at')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Erro ao cadastrar aluno: ${error?.message ?? 'resposta vazia'}`
+      );
+    }
+
+    return mapStudentRow(data as StudentRow);
+  },
+
+  async updateStudentPass(
+    studentId: string,
+    hasPass: boolean
+  ): Promise<StudentAccess> {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from('students')
+      .update({ has_pass: hasPass })
+      .eq('id', studentId)
+      .select('id, email, name, has_pass, created_at')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Erro ao atualizar passe do aluno: ${
+          error?.message ?? 'registro não encontrado'
+        }`
+      );
+    }
+
+    return mapStudentRow(data as StudentRow);
+  },
+
+  async deleteStudent(studentId: string): Promise<void> {
+    const supabase = requireSupabaseClient();
+    const { error } = await supabase
+      .from('students')
+      .delete()
+      .eq('id', studentId);
+
+    if (error) {
+      throw new Error(`Erro ao remover aluno: ${error.message}`);
+    }
+  },
+
+  async loginStudentByEmail(rawEmail: string): Promise<StudentLoginResult> {
+    const normalizedEmail = rawEmail.trim().toLowerCase();
+    if (!isValidEmail(normalizedEmail)) {
+      return {
+        status: 'error',
+        message: 'Digite um endereço de e-mail válido.',
+      };
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return {
+        status: 'error',
+        message:
+          'Conexão com o banco de dados não configurada. Defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY.',
+      };
+    }
+
+    const { data, error } = await supabase
+      .from('students')
+      .select('id, email, name, has_pass, created_at')
+      .ilike('email', escapeLikePattern(normalizedEmail))
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      return {
+        status: 'error',
+        message: `Não foi possível verificar seu e-mail agora: ${error.message}`,
+      };
+    }
+
+    if (!data) {
+      return { status: 'not_found' };
+    }
+
+    const student = mapStudentRow(data as StudentRow);
+    if (!student.hasPass) {
+      return { status: 'no_pass', student };
+    }
+
+    const session: StudentSession = {
+      id: student.id,
+      email: student.email,
+      name: student.name,
+      hasPass: true,
+      loggedInAt: new Date().toISOString(),
+    };
+    this.saveStudentSession(session);
+    return { status: 'ok', session };
+  },
+
+  async verifyStudentSession(
+    session: StudentSession
+  ): Promise<StudentSession | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return session;
+
     try {
-      const db = await openDatabase();
-      const tx = db.transaction(STORE_CATEGORIES, 'readwrite');
-      tx.objectStore(STORE_CATEGORIES).delete(categoryId);
-      await waitForTx(tx);
-      db.close();
+      const { data, error } = await supabase
+        .from('students')
+        .select('id, email, name, has_pass, created_at')
+        .ilike('email', escapeLikePattern(session.email.trim().toLowerCase()))
+        .limit(1)
+        .maybeSingle();
+
+      if (error) return session;
+      if (!data) {
+        this.clearStudentSession();
+        return null;
+      }
+
+      const student = mapStudentRow(data as StudentRow);
+      if (!student.hasPass) {
+        this.clearStudentSession();
+        return null;
+      }
+
+      const refreshed: StudentSession = {
+        id: student.id,
+        email: student.email,
+        name: student.name,
+        hasPass: true,
+        loggedInAt: session.loggedInAt,
+      };
+      this.saveStudentSession(refreshed);
+      return refreshed;
     } catch {
-      const current = loadCategoriesFallback();
-      saveCategoriesFallback(current.filter((c) => c.id !== categoryId));
+      return session;
+    }
+  },
+
+  loadStudentSession(): StudentSession | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(STUDENT_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<StudentSession>;
+      if (!parsed?.email || !parsed?.hasPass) return null;
+      return {
+        id: String(parsed.id ?? ''),
+        email: String(parsed.email),
+        name: String(parsed.name ?? ''),
+        hasPass: Boolean(parsed.hasPass),
+        loggedInAt: String(parsed.loggedInAt ?? new Date().toISOString()),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  saveStudentSession(session: StudentSession): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(STUDENT_SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // Ignore storage quota error
+    }
+  },
+
+  clearStudentSession(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.removeItem(STUDENT_SESSION_KEY);
+    } catch {
+      // Ignore storage error
     }
   },
 
@@ -411,36 +637,6 @@ export const storageService: IStorageService = {
     if (typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(PASS_STORAGE_KEY, JSON.stringify(pass));
-    } catch {
-      // Ignore storage quota error
-    }
-  },
-
-  loadStudents(): StudentAccess[] {
-    if (typeof window === 'undefined') return [...DEFAULT_STUDENTS];
-    try {
-      const raw = window.localStorage.getItem(STUDENTS_STORAGE_KEY);
-      if (!raw) {
-        window.localStorage.setItem(
-          STUDENTS_STORAGE_KEY,
-          JSON.stringify(DEFAULT_STUDENTS)
-        );
-        return [...DEFAULT_STUDENTS];
-      }
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [...DEFAULT_STUDENTS];
-    } catch {
-      return [...DEFAULT_STUDENTS];
-    }
-  },
-
-  saveStudents(students: StudentAccess[]): void {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(
-        STUDENTS_STORAGE_KEY,
-        JSON.stringify(students)
-      );
     } catch {
       // Ignore storage quota error
     }

@@ -13,14 +13,12 @@ import {
 } from 'lucide-react';
 import type { Story } from '../types/story';
 import { useTheme } from '../context/ThemeContext';
-import { storageRepository } from '../services/storageRepository';
 import {
   closePdfDocument,
-  openPdfDocument,
+  openPdfDocumentFromUrl,
   renderPdfPageToCanvas,
 } from '../services/pdfService';
-import { clampPageNumber } from '../utils/accessRules';
-import { DemoPageCanvas } from './DemoPageCanvas';
+import { clampPageNumber, isSafeMediaUrl } from '../utils/accessRules';
 
 interface StoryReaderProps {
   story: Story;
@@ -37,7 +35,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
 
   // PDF state
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
-  const [loadingPdf, setLoadingPdf] = useState(story.sourceType === 'pdf');
+  const [loadingPdf, setLoadingPdf] = useState(true);
   const [renderingPage, setRenderingPage] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
@@ -51,14 +49,8 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   );
   const hideControlsTimerRef = useRef<number | null>(null);
 
-  // Load real PDF from IndexedDB if sourceType === 'pdf'
+  // Load PDF from Supabase Storage public URL
   useEffect(() => {
-    if (story.sourceType !== 'pdf') {
-      setTotalPages(story.demoPages?.length || Math.max(1, story.pageCount));
-      setLoadingPdf(false);
-      return;
-    }
-
     let cancelled = false;
     let openedDoc: PDFDocumentProxy | null = null;
 
@@ -66,13 +58,10 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
       setLoadingPdf(true);
       setPdfError(null);
       try {
-        const buffer = await storageRepository.getPdfBuffer(story.id);
-        if (!buffer) {
-          throw new Error(
-            'Arquivo PDF não encontrado no armazenamento local do navegador.'
-          );
+        if (!isSafeMediaUrl(story.pdfUrl)) {
+          throw new Error('Link do arquivo PDF não encontrado para esta história.');
         }
-        openedDoc = await openPdfDocument(buffer);
+        openedDoc = await openPdfDocumentFromUrl(story.pdfUrl);
         if (cancelled) {
           await closePdfDocument(openedDoc);
           return;
@@ -109,11 +98,11 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         closePdfDocument(openedDoc).catch(() => undefined);
       }
     };
-  }, [story.id, story.sourceType, story.demoPages, story.pageCount]);
+  }, [story.id, story.pdfUrl]);
 
   // Render active PDF page onto high-DPI canvas whenever page, viewport, or fullscreen changes
   const renderCurrentPdfPage = useCallback(async () => {
-    if (story.sourceType !== 'pdf' || !pdfDoc || !canvasRef.current || !stageRef.current) {
+    if (!pdfDoc || !canvasRef.current || !stageRef.current) {
       return;
     }
 
@@ -151,20 +140,19 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     } finally {
       setRenderingPage(false);
     }
-  }, [story.sourceType, pdfDoc, currentPage, isFullscreen]);
+  }, [pdfDoc, currentPage, isFullscreen]);
 
   useEffect(() => {
     renderCurrentPdfPage();
   }, [renderCurrentPdfPage]);
 
   useEffect(() => {
-    if (story.sourceType !== 'pdf') return;
     const handleResize = () => {
       renderCurrentPdfPage();
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [story.sourceType, renderCurrentPdfPage]);
+  }, [renderCurrentPdfPage]);
 
   const goToPage = useCallback(
     (target: number) => {
@@ -315,11 +303,6 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     }
   };
 
-  const activeDemoPage =
-    story.sourceType === 'demo' && story.demoPages
-      ? story.demoPages[currentPage - 1] ?? story.demoPages[0]
-      : null;
-
   return (
     <div
       role="dialog"
@@ -415,49 +398,40 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             turnDirection === 'next' ? 'animate-page-next' : 'animate-page-prev'
           }`}
         >
-          {story.sourceType === 'pdf' ? (
-            <div className="relative flex items-center justify-center">
-              {loadingPdf ? (
-                <div className="flex flex-col items-center gap-3 p-8 text-center">
-                  <Loader2 className="w-9 h-9 animate-spin text-[#005EB2] dark:text-[#FBD705]" />
-                  <p className="font-display font-bold text-base">
-                    Abrindo seu livrinho...
-                  </p>
-                </div>
-              ) : pdfError ? (
-                <div className="max-w-sm rounded-2xl bg-white dark:bg-[#022359] border border-[#FC2E5E] p-6 text-center space-y-2">
-                  <AlertCircle className="w-8 h-8 mx-auto text-[#FC2E5E]" />
-                  <p className="font-display font-bold text-base">
-                    Ops! Não foi possível abrir este PDF
-                  </p>
-                  <p className="text-xs text-[#022359]/75 dark:text-[#E7F1F9]/75">
-                    {pdfError}
-                  </p>
-                </div>
-              ) : (
-                <div className="relative rounded-2xl overflow-hidden shadow-2xl border border-[#C4DCF2] dark:border-[#005EB2]/50 bg-white">
-                  <canvas
-                    ref={canvasRef}
-                    data-testid="pdf-page-canvas"
-                    onContextMenu={(e) => e.preventDefault()}
-                    className="block max-w-full max-h-full"
-                  />
-                  {renderingPage && (
-                    <div className="absolute inset-0 bg-[#011536]/20 flex items-center justify-center">
-                      <Loader2 className="w-7 h-7 animate-spin text-[#FBD705]" />
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : activeDemoPage ? (
-            <DemoPageCanvas
-              storyTitle={story.title}
-              page={activeDemoPage}
-              totalPages={totalPages}
-              fullscreen={isFullscreen}
-            />
-          ) : null}
+          <div className="relative flex items-center justify-center">
+            {loadingPdf ? (
+              <div className="flex flex-col items-center gap-3 p-8 text-center">
+                <Loader2 className="w-9 h-9 animate-spin text-[#005EB2] dark:text-[#FBD705]" />
+                <p className="font-display font-bold text-base">
+                  Abrindo seu livrinho...
+                </p>
+              </div>
+            ) : pdfError ? (
+              <div className="max-w-sm rounded-2xl bg-white dark:bg-[#022359] border border-[#FC2E5E] p-6 text-center space-y-2">
+                <AlertCircle className="w-8 h-8 mx-auto text-[#FC2E5E]" />
+                <p className="font-display font-bold text-base">
+                  Ops! Não foi possível abrir este PDF
+                </p>
+                <p className="text-xs text-[#022359]/75 dark:text-[#E7F1F9]/75">
+                  {pdfError}
+                </p>
+              </div>
+            ) : (
+              <div className="relative rounded-2xl overflow-hidden shadow-2xl border border-[#C4DCF2] dark:border-[#005EB2]/50 bg-white">
+                <canvas
+                  ref={canvasRef}
+                  data-testid="pdf-page-canvas"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="block max-w-full max-h-full"
+                />
+                {renderingPage && (
+                  <div className="absolute inset-0 bg-[#011536]/20 flex items-center justify-center">
+                    <Loader2 className="w-7 h-7 animate-spin text-[#FBD705]" />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Floating Discreet Fullscreen Exit Control (appears on center tap) */}
