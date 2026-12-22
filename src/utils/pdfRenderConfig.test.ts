@@ -101,3 +101,38 @@ test('withTimeout resolves fast promises and rejects slow promises with friendly
     /Demorou demais/
   );
 });
+
+test('computeSafePdfRenderDimensions preserves exact page aspect ratio across portrait, landscape, and square pages', () => {
+  const cases = [
+    { name: 'A4 portrait on iPad landscape', baseWidth: 595, baseHeight: 842, maxWidth: 980, maxHeight: 560, dpr: 2, vp: 1024 },
+    { name: 'Landscape comic on iPad portrait', baseWidth: 1200, baseHeight: 750, maxWidth: 720, maxHeight: 820, dpr: 2, vp: 768 },
+    { name: 'Square page on desktop', baseWidth: 800, baseHeight: 800, maxWidth: 1200, maxHeight: 650, dpr: 2, vp: 1440 },
+    { name: 'Tall comic on small mobile', baseWidth: 600, baseHeight: 960, maxWidth: 360, maxHeight: 520, dpr: 3, vp: 390 },
+  ];
+
+  for (const c of cases) {
+    const dims = computeSafePdfRenderDimensions({
+      baseWidth: c.baseWidth,
+      baseHeight: c.baseHeight,
+      maxWidth: c.maxWidth,
+      maxHeight: c.maxHeight,
+      devicePixelRatio: c.dpr,
+      viewportWidth: c.vp,
+      userAgent: 'Mozilla/5.0 (iPad; CPU OS 16_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+      maxTouchPoints: 5,
+    });
+
+    const expectedRatio = c.baseWidth / c.baseHeight;
+    const canvasRatio = dims.canvasWidth / dims.canvasHeight;
+    const cssRatio = dims.cssWidth / dims.cssHeight;
+
+    assert.ok(
+      Math.abs(canvasRatio - expectedRatio) < 0.01,
+      `${c.name}: canvas ratio ${canvasRatio} drifted from ${expectedRatio}`
+    );
+    assert.ok(
+      Math.abs(cssRatio - expectedRatio) < 0.01,
+      `${c.name}: css ratio ${cssRatio} drifted from ${expectedRatio}`
+    );
+  }
+});

@@ -71,8 +71,8 @@ export function computeSafePdfRenderDimensions(
   const safeBaseW = Math.max(1, input.baseWidth);
   const safeBaseH = Math.max(1, input.baseHeight);
   const fitScale = Math.min(
-    Math.max(240, input.maxWidth) / safeBaseW,
-    Math.max(300, input.maxHeight) / safeBaseH
+    Math.max(120, input.maxWidth) / safeBaseW,
+    Math.max(120, input.maxHeight) / safeBaseH
   );
 
   const cssWidth = Math.max(1, Math.round(safeBaseW * fitScale));

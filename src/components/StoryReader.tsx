@@ -517,10 +517,16 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
 
     setRenderingPage(true);
     try {
-      const rect = stageRef.current.getBoundingClientRect();
-      const pad = isFullscreen ? 12 : 24;
-      const maxWidth = Math.max(240, rect.width - pad);
-      const maxHeight = Math.max(280, rect.height - pad);
+      const stageEl = stageRef.current;
+      const computed = window.getComputedStyle(stageEl);
+      const padX =
+        (parseFloat(computed.paddingLeft) || 0) +
+        (parseFloat(computed.paddingRight) || 0);
+      const padY =
+        (parseFloat(computed.paddingTop) || 0) +
+        (parseFloat(computed.paddingBottom) || 0);
+      const maxWidth = Math.max(120, stageEl.clientWidth - padX);
+      const maxHeight = Math.max(120, stageEl.clientHeight - padY);
       const task = await renderPdfPageToCanvas(
         pdfDoc,
         currentPage,
@@ -548,11 +554,37 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   }, [renderCurrentPdfPage]);
 
   useEffect(() => {
-    const handleResize = () => {
-      renderCurrentPdfPage();
+    let resizeTimer: number | null = null;
+    const scheduleRender = () => {
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
+      resizeTimer = window.setTimeout(() => {
+        renderCurrentPdfPage();
+      }, 90);
     };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+
+    window.addEventListener('resize', scheduleRender);
+    window.addEventListener('orientationchange', scheduleRender);
+
+    let observer: ResizeObserver | null = null;
+    try {
+      if (typeof ResizeObserver !== 'undefined' && stageRef.current) {
+        observer = new ResizeObserver(scheduleRender);
+        observer.observe(stageRef.current);
+      }
+    } catch {
+      observer = null;
+    }
+
+    return () => {
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
+      window.removeEventListener('resize', scheduleRender);
+      window.removeEventListener('orientationchange', scheduleRender);
+      observer?.disconnect();
+    };
   }, [renderCurrentPdfPage]);
 
   const togglePageTurnSound = useCallback(() => {
@@ -741,7 +773,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
       aria-label={`Leitor da história ${story.title}`}
       data-testid="story-reader"
       data-fullscreen={isFullscreen ? 'true' : 'false'}
-      className="fixed inset-0 z-50 min-h-screen-safe w-full max-w-full overflow-x-hidden flex flex-col bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9] transition-colors"
+      className="fixed inset-0 z-50 h-full w-full max-w-full overflow-hidden flex flex-col bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9] transition-colors"
     >
       {/* Native HTML5 <audio> element for MP3 narration (works reliably on iOS/iPadOS Safari & Android) */}
       {hasMp3Audio && (
@@ -893,7 +925,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         onTouchEnd={handleTouchEnd}
         onClick={handleStageClick}
         data-testid="reader-stage"
-        className={`relative flex-1 overflow-y-auto overflow-x-hidden flex items-center justify-center ${
+        className={`relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center ${
           isFullscreen ? 'p-2 sm:p-4' : 'p-2.5 sm:p-5'
         } cursor-pointer select-none`}
       >
@@ -929,60 +961,65 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         {/* Page Content with Smooth Page Turn Animation */}
         <div
           key={`${story.id}-page-${currentPage}`}
-          className={`w-full flex items-center justify-center ${
+          className={`relative w-full h-full min-h-0 flex items-center justify-center overflow-hidden ${
             turnDirection === 'next' ? 'animate-page-next' : 'animate-page-prev'
           }`}
         >
-          <div className="relative flex items-center justify-center max-w-full">
-            {loadingPdf ? (
-              <div className="flex flex-col items-center gap-3 p-8 text-center">
-                <Loader2 className="w-9 h-9 animate-spin text-[#005EB2] dark:text-[#FBD705]" />
-                <p className="font-display font-bold text-base">
-                  Abrindo seu livrinho...
-                </p>
-              </div>
-            ) : pdfError ? (
-              <div
-                role="alert"
-                data-testid="reader-pdf-error"
-                className="max-w-sm rounded-2xl bg-white dark:bg-[#112240] border border-[#FC2E5E]/60 p-6 text-center space-y-3 shadow-xl"
+          {loadingPdf ? (
+            <div className="flex flex-col items-center gap-3 p-8 text-center">
+              <Loader2 className="w-9 h-9 animate-spin text-[#005EB2] dark:text-[#FBD705]" />
+              <p className="font-display font-bold text-base">
+                Abrindo seu livrinho...
+              </p>
+            </div>
+          ) : pdfError ? (
+            <div
+              role="alert"
+              data-testid="reader-pdf-error"
+              className="max-w-sm rounded-2xl bg-white dark:bg-[#112240] border border-[#FC2E5E]/60 p-6 text-center space-y-3 shadow-xl"
+            >
+              <AlertCircle className="w-8 h-8 mx-auto text-[#FC2E5E]" />
+              <p className="font-display font-bold text-base">
+                Ops! Não foi possível abrir este PDF
+              </p>
+              <p className="text-xs text-[#022359]/75 dark:text-[#94A3B8] leading-relaxed">
+                {pdfError}
+              </p>
+              <button
+                type="button"
+                data-testid="reader-retry-pdf"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setReloadAttempt((prev) => prev + 1);
+                }}
+                className="mt-1 min-h-[42px] px-4 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-sm transition-all"
               >
-                <AlertCircle className="w-8 h-8 mx-auto text-[#FC2E5E]" />
-                <p className="font-display font-bold text-base">
-                  Ops! Não foi possível abrir este PDF
-                </p>
-                <p className="text-xs text-[#022359]/75 dark:text-[#94A3B8] leading-relaxed">
-                  {pdfError}
-                </p>
-                <button
-                  type="button"
-                  data-testid="reader-retry-pdf"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setReloadAttempt((prev) => prev + 1);
-                  }}
-                  className="mt-1 min-h-[42px] px-4 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-sm transition-all"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  Tentar novamente
-                </button>
-              </div>
-            ) : (
-              <div className="relative rounded-2xl overflow-hidden shadow-2xl border border-[#C4DCF2] dark:border-white/10 bg-white max-w-full">
-                <canvas
-                  ref={canvasRef}
-                  data-testid="pdf-page-canvas"
-                  onContextMenu={(e) => e.preventDefault()}
-                  className="block max-w-full max-h-full"
-                />
-                {renderingPage && (
-                  <div className="absolute inset-0 bg-[#08142B]/20 flex items-center justify-center">
+                <RefreshCw className="w-4 h-4" />
+                Tentar novamente
+              </button>
+            </div>
+          ) : (
+            <div
+              data-testid="reader-canvas-container"
+              className="relative w-full h-full min-h-0 flex items-center justify-center overflow-hidden"
+            >
+              <canvas
+                ref={canvasRef}
+                width={0}
+                height={0}
+                data-testid="pdf-page-canvas"
+                onContextMenu={(e) => e.preventDefault()}
+                className="pdf-page-canvas rounded-2xl shadow-2xl ring-1 ring-[#C4DCF2] dark:ring-white/10 bg-white"
+              />
+              {renderingPage && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="rounded-full bg-[#08142B]/55 p-3 backdrop-blur-xs">
                     <Loader2 className="w-7 h-7 animate-spin text-[#FBD705]" />
                   </div>
-                )}
-              </div>
-            )}
-          </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Floating Discreet Fullscreen Exit & Audio Control (appears on center tap) */}

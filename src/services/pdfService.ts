@@ -412,10 +412,10 @@ export async function renderPdfPageToCanvas(
 
   const renderViewport = page.getViewport({ scale: dims.renderScale });
 
-  canvas.width = dims.canvasWidth;
-  canvas.height = dims.canvasHeight;
-  canvas.style.width = `${dims.cssWidth}px`;
-  canvas.style.height = `${dims.cssHeight}px`;
+  canvas.width = Math.max(1, Math.round(renderViewport.width));
+  canvas.height = Math.max(1, Math.round(renderViewport.height));
+  canvas.style.removeProperty('width');
+  canvas.style.removeProperty('height');
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {
