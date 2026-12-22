@@ -47,6 +47,7 @@ import {
   formatAudioTime,
   isValidAudioUrl,
 } from '../utils/audioHelpers';
+import { detectHorizontalSwipe } from '../utils/pdfRenderConfig';
 
 interface StoryReaderProps {
   story: Story;
@@ -726,31 +727,20 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
 
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
+    const swipe = detectHorizontalSwipe(dx, dy);
 
-    if (absX > 42 && absX > absY * 1.15) {
-      if (dx < 0) {
-        goNext();
-      } else {
-        goPrev();
-      }
+    if (swipe === 'next') {
+      goNext();
+    } else if (swipe === 'prev') {
+      goPrev();
     }
   };
 
-  // Stage tap handler: left edge = prev, right edge = next, center = toggle fullscreen controls
+  // Stage tap handler: NEVER turns pages on tap; in fullscreen, toggles discreet bottom controls
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target.closest('button')) return;
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relativeX = (e.clientX - rect.left) / rect.width;
-
-    if (relativeX < 0.22) {
-      goPrev();
-    } else if (relativeX > 0.78) {
-      goNext();
-    } else if (isFullscreen) {
+    if (isFullscreen) {
       revealFullscreenControls();
     }
   };
@@ -918,7 +908,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         </div>
       )}
 
-      {/* Main Reading Stage (Touch Swipe + Side Tap Zones + Center Fullscreen Tap) */}
+      {/* Main Reading Stage (Horizontal Swipe >= 50px; explicit buttons for page turns) */}
       <div
         ref={stageRef}
         onTouchStart={handleTouchStart}
@@ -926,9 +916,26 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         onClick={handleStageClick}
         data-testid="reader-stage"
         className={`relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center ${
-          isFullscreen ? 'p-2 sm:p-4' : 'p-2.5 sm:p-5'
-        } cursor-pointer select-none`}
+          isFullscreen ? 'p-2 sm:p-4 cursor-pointer' : 'p-2.5 sm:p-5'
+        } select-none`}
       >
+        {/* Always-visible discreet Exit button in top-right corner during Fullscreen */}
+        {isFullscreen && (
+          <button
+            type="button"
+            data-testid="fullscreen-exit-button"
+            onClick={(e) => {
+              e.stopPropagation();
+              exitFullscreen();
+            }}
+            aria-label="Sair da tela cheia"
+            title="Sair da tela cheia"
+            className="fixed top-3 right-3 sm:top-4 sm:right-4 z-40 min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all"
+          >
+            <X className="w-4 h-4 shrink-0 text-[#FBD705]" />
+            <span>Sair</span>
+          </button>
+        )}
         {/* Subtle Desktop Side Arrows when not in Fullscreen */}
         {!isFullscreen && currentPage > 1 && (
           <button
@@ -1050,10 +1057,34 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
               </div>
             )}
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold tabular-nums px-1.5 text-[#E2E8F0] whitespace-nowrap">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goPrev();
+                }}
+                disabled={currentPage <= 1}
+                aria-label="Página anterior na tela cheia"
+                className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center bg-[#112240] hover:bg-[#1a325c] text-[#E2E8F0] border border-[rgba(148,163,184,0.16)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-bold tabular-nums px-1 text-[#E2E8F0] whitespace-nowrap">
                 {currentPage} / {totalPages}
               </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goNext();
+                }}
+                disabled={currentPage >= totalPages}
+                aria-label="Próxima página na tela cheia"
+                className="min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center bg-[#112240] hover:bg-[#1a325c] text-[#E2E8F0] border border-[rgba(148,163,184,0.16)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
               {!loadingPdf && !pdfError && (hasMp3Audio || isSpeechSupported) && (
                 <button
                   type="button"
@@ -1395,8 +1426,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             </div>
 
             <p className="text-center text-[11px] font-semibold text-[#022359]/60 dark:text-[#94A3B8]">
-              Deslize o dedo para os lados ou toque nas laterais para virar a
-              página
+              Deslize o dedo para os lados para virar a página
             </p>
           </div>
         </footer>

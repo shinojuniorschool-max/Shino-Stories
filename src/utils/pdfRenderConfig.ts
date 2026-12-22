@@ -6,6 +6,9 @@
 export const PDF_LOAD_TIMEOUT_MS = 20_000;
 export const PDF_WORKER_FALLBACK_TIMEOUT_MS = 8_000;
 export const MOBILE_MAX_CANVAS_PIXELS = 2_200_000; // ~8.8 MB RGBA — well under Safari iOS memory cap
+export const MAX_PDF_CANVAS_WIDTH = 1400; // Prevents blank-canvas OOM on older iPads/Safari
+export const MAX_PDF_DPR = 1.5;
+export const MIN_SWIPE_DISTANCE_PX = 50;
 
 export interface PdfDeviceInfo {
   viewportWidth: number;
@@ -29,6 +32,23 @@ export interface PdfRenderDimensions {
   canvasWidth: number;
   canvasHeight: number;
   effectiveDpr: number;
+}
+
+/**
+ * Detects an intentional horizontal page-turn swipe (minimum 50px horizontal travel
+ * and predominantly horizontal over vertical movement).
+ */
+export function detectHorizontalSwipe(
+  dx: number,
+  dy: number,
+  minDistance: number = MIN_SWIPE_DISTANCE_PX
+): 'next' | 'prev' | null {
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  if (absX < minDistance || absX <= absY * 1.15) {
+    return null;
+  }
+  return dx < 0 ? 'next' : 'prev';
 }
 
 /**
@@ -61,9 +81,9 @@ export function isAppleSafariEngine(info: PdfDeviceInfo): boolean {
 
 /**
  * Computes memory-safe PDF canvas dimensions:
- * - On mobile / iPad / Safari: caps DPR scale to 1.25–1.5x AND caps total pixel count
- *   to prevent iOS Safari canvas crashes or sluggish page turns.
- * - On desktop: keeps crisp rendering capped cleanly at 1.75x.
+ * - Respects devicePixelRatio with a hard ceiling of 1.5x (1.25x on Safari/iPad, 1.45x on Android mobile/tablet).
+ * - Caps rendered canvas width to at most 1400px (and caps total pixel area on mobile/iPad/Safari)
+ *   to prevent blank-canvas Safari OOM on older iPads while preserving exact page aspect ratio.
  */
 export function computeSafePdfRenderDimensions(
   input: PdfRenderScaleInput
@@ -86,21 +106,32 @@ export function computeSafePdfRenderDimensions(
   const isMobileOrIpad = isMobileOrIpadDevice(input);
   const isSafari = isAppleSafariEngine(input);
 
-  // Cap DPR tightly on Safari/iPad (1.25x) and Android mobile/tablets (1.45x)
-  const maxDpr = isSafari ? 1.25 : isMobileOrIpad ? 1.45 : 1.75;
+  // Respect devicePixelRatio capped at 1.5 globally (1.25 on Safari/iPad, 1.45 on Android mobile/tablet)
+  const maxDpr = isSafari ? 1.25 : isMobileOrIpad ? 1.45 : MAX_PDF_DPR;
   let effectiveDpr = Math.min(rawDpr, maxDpr);
+
+  let renderScale = fitScale * effectiveDpr;
+
+  // Hard cap: rendered canvas width must never exceed 1400px
+  if (safeBaseW * renderScale > MAX_PDF_CANVAS_WIDTH) {
+    renderScale = MAX_PDF_CANVAS_WIDTH / safeBaseW;
+    effectiveDpr = renderScale / fitScale;
+  }
 
   // Enforce a hard pixel budget on mobile/iPad/Safari to guarantee zero Safari OOM
   if (isMobileOrIpad || isSafari) {
-    const projectedPixels = cssWidth * effectiveDpr * (cssHeight * effectiveDpr);
+    const projectedPixels = safeBaseW * renderScale * (safeBaseH * renderScale);
     if (projectedPixels > MOBILE_MAX_CANVAS_PIXELS) {
       const shrink = Math.sqrt(MOBILE_MAX_CANVAS_PIXELS / projectedPixels);
-      effectiveDpr = Math.max(1, effectiveDpr * shrink);
+      renderScale = renderScale * shrink;
+      effectiveDpr = renderScale / fitScale;
     }
   }
 
-  const renderScale = fitScale * effectiveDpr;
-  const canvasWidth = Math.max(1, Math.round(safeBaseW * renderScale));
+  const canvasWidth = Math.min(
+    MAX_PDF_CANVAS_WIDTH,
+    Math.max(1, Math.round(safeBaseW * renderScale))
+  );
   const canvasHeight = Math.max(1, Math.round(safeBaseH * renderScale));
 
   return {

@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeSafePdfRenderDimensions,
+  detectHorizontalSwipe,
   isAppleSafariEngine,
   isMobileOrIpadDevice,
+  MAX_PDF_CANVAS_WIDTH,
+  MAX_PDF_DPR,
   MOBILE_MAX_CANVAS_PIXELS,
   withTimeout,
 } from './pdfRenderConfig';
@@ -50,7 +53,7 @@ test('isMobileOrIpadDevice and isAppleSafariEngine detect iPadOS, iOS, and Andro
   );
 });
 
-test('computeSafePdfRenderDimensions caps DPR to <= 1.25 on iPad/Safari and <= 1.45 on Android mobile', () => {
+test('computeSafePdfRenderDimensions caps DPR to <= 1.5 (<= 1.25 on iPad/Safari) and canvas width to <= 1400px', () => {
   const ipadDims = computeSafePdfRenderDimensions({
     baseWidth: 600,
     baseHeight: 800,
@@ -64,6 +67,7 @@ test('computeSafePdfRenderDimensions caps DPR to <= 1.25 on iPad/Safari and <= 1
   });
 
   assert.ok(ipadDims.effectiveDpr <= 1.25);
+  assert.ok(ipadDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
   assert.ok(
     ipadDims.canvasWidth * ipadDims.canvasHeight <= MOBILE_MAX_CANVAS_PIXELS + 5000
   );
@@ -81,6 +85,27 @@ test('computeSafePdfRenderDimensions caps DPR to <= 1.25 on iPad/Safari and <= 1
   });
 
   assert.ok(androidDims.effectiveDpr <= 1.45);
+  assert.ok(androidDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
+
+  // Huge 4K desktop landscape page should still cap canvasWidth <= 1400 and DPR <= 1.5
+  const desktop4kDims = computeSafePdfRenderDimensions({
+    baseWidth: 1600,
+    baseHeight: 900,
+    maxWidth: 2400,
+    maxHeight: 1400,
+    devicePixelRatio: 2,
+    viewportWidth: 2560,
+    userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
+    maxTouchPoints: 0,
+  });
+
+  assert.ok(desktop4kDims.effectiveDpr <= MAX_PDF_DPR);
+  assert.ok(desktop4kDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
+  assert.ok(
+    Math.abs(desktop4kDims.canvasWidth / desktop4kDims.canvasHeight - 1600 / 900) <
+      0.01
+  );
 });
 
 test('withTimeout resolves fast promises and rejects slow promises with friendly error', async () => {
@@ -126,6 +151,8 @@ test('computeSafePdfRenderDimensions preserves exact page aspect ratio across po
     const canvasRatio = dims.canvasWidth / dims.canvasHeight;
     const cssRatio = dims.cssWidth / dims.cssHeight;
 
+    assert.ok(dims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
+    assert.ok(dims.effectiveDpr <= MAX_PDF_DPR);
     assert.ok(
       Math.abs(canvasRatio - expectedRatio) < 0.01,
       `${c.name}: canvas ratio ${canvasRatio} drifted from ${expectedRatio}`
@@ -135,4 +162,13 @@ test('computeSafePdfRenderDimensions preserves exact page aspect ratio across po
       `${c.name}: css ratio ${cssRatio} drifted from ${expectedRatio}`
     );
   }
+});
+
+test('detectHorizontalSwipe requires >= 50px horizontal travel and ignores small taps or vertical swipes', () => {
+  assert.equal(detectHorizontalSwipe(-49, 0), null);
+  assert.equal(detectHorizontalSwipe(49, 0), null);
+  assert.equal(detectHorizontalSwipe(0, 0), null);
+  assert.equal(detectHorizontalSwipe(-50, 10), 'next');
+  assert.equal(detectHorizontalSwipe(50, -10), 'prev');
+  assert.equal(detectHorizontalSwipe(-75, 80), null);
 });
