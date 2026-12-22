@@ -21,12 +21,15 @@ import {
 } from './services/storageService';
 import {
   canReadStory,
-  createActivatedPass,
   createFreeModePass,
   isAdminUrlActive,
   renameCategoryOnStories,
 } from './utils/accessRules';
 import { DEFAULT_PASS_SETTINGS } from './utils/passSettings';
+import {
+  computeRenewedExpiresAtIso,
+  isStudentPassValid,
+} from './utils/studentPass';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { BottomNav, type PublicTab } from './components/BottomNav';
@@ -62,9 +65,7 @@ function ShinoStoryAppShell() {
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [passState, setPassState] = useState<PassState>(() =>
-    storageService.loadPassState()
-  );
+  const [passState] = useState<PassState>(() => createFreeModePass());
   const [studentSession, setStudentSession] = useState<StudentSession | null>(
     () => storageService.loadStudentSession()
   );
@@ -183,18 +184,6 @@ function ShinoStoryAppShell() {
     setStudentSession(null);
   };
 
-  const handleActivatePass = () => {
-    const activated = createActivatedPass(new Date(), passSettings.durationMonths);
-    setPassState(activated);
-    storageService.savePassState(activated);
-  };
-
-  const handleResetToFreeMode = () => {
-    const freePass = createFreeModePass();
-    setPassState(freePass);
-    storageService.savePassState(freePass);
-  };
-
   const handleChooseCategoryFromTab = (category: StoryCategory) => {
     setSelectedCategory(category);
     setActiveTab('estante');
@@ -258,12 +247,39 @@ function ShinoStoryAppShell() {
   };
 
   // Admin: Students CRUD (Supabase "students")
+  const syncStudentSessionFromRecord = (updated: StudentAccess) => {
+    if (
+      !studentSession ||
+      studentSession.email.toLowerCase() !== updated.email.toLowerCase()
+    ) {
+      return;
+    }
+    const nextSession: StudentSession = {
+      ...studentSession,
+      name: updated.name,
+      hasPass: updated.hasPass,
+      expiresAt: updated.expiresAt,
+    };
+    if (!isStudentPassValid(nextSession)) {
+      handleLogoutStudent();
+    } else {
+      storageService.saveStudentSession(nextSession);
+      setStudentSession(nextSession);
+    }
+  };
+
   const handleAddStudent = async (
     email: string,
     name: string,
-    hasPass: boolean
+    hasPass: boolean,
+    expiresAt: string | null
   ) => {
-    const created = await storageService.addStudent(email, name, hasPass);
+    const created = await storageService.addStudent(
+      email,
+      name,
+      hasPass,
+      expiresAt
+    );
     setStudents((prev) => [created, ...prev]);
   };
 
@@ -277,15 +293,36 @@ function ShinoStoryAppShell() {
     setStudents((prev) =>
       prev.map((st) => (st.id === studentId ? updated : st))
     );
-    // Keep active student session in sync if toggled
-    if (
-      studentSession &&
-      studentSession.email.toLowerCase() === updated.email.toLowerCase()
-    ) {
-      if (!updated.hasPass) {
-        handleLogoutStudent();
-      }
-    }
+    syncStudentSessionFromRecord(updated);
+  };
+
+  const handleUpdateStudentExpiresAt = async (
+    studentId: string,
+    expiresAt: string | null
+  ) => {
+    const updated = await storageService.updateStudentExpiresAt(
+      studentId,
+      expiresAt
+    );
+    setStudents((prev) =>
+      prev.map((st) => (st.id === studentId ? updated : st))
+    );
+    syncStudentSessionFromRecord(updated);
+  };
+
+  const handleRenewStudent = async (student: StudentAccess) => {
+    const newExpiresAt = computeRenewedExpiresAtIso(
+      student.expiresAt,
+      passSettings.durationMonths
+    );
+    const updated = await storageService.renewStudentPass(
+      student.id,
+      newExpiresAt
+    );
+    setStudents((prev) =>
+      prev.map((st) => (st.id === student.id ? updated : st))
+    );
+    syncStudentSessionFromRecord(updated);
   };
 
   const handleDeleteStudent = async (studentId: string) => {
@@ -430,10 +467,9 @@ function ShinoStoryAppShell() {
 
             {activeTab === 'passe' && (
               <PassView
-                passState={passState}
+                studentSession={studentSession}
                 passSettings={passSettings}
-                onActivatePass={handleActivatePass}
-                onResetToFreeMode={handleResetToFreeMode}
+                onOpenLogin={() => setAccountModalOpen(true)}
                 onGoToShelf={() => setActiveTab('estante')}
               />
             )}
@@ -455,6 +491,8 @@ function ShinoStoryAppShell() {
                 onDeleteCategory={handleDeleteCategory}
                 onAddStudent={handleAddStudent}
                 onToggleStudentPass={handleToggleStudentPass}
+                onUpdateStudentExpiresAt={handleUpdateStudentExpiresAt}
+                onRenewStudent={handleRenewStudent}
                 onDeleteStudent={handleDeleteStudent}
                 onSavePassSettings={handleSavePassSettings}
                 onExitAdmin={() => handleSelectPublicTab('estante')}

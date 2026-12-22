@@ -1,22 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
-  Copy,
-  Check,
   Crown,
+  ExternalLink,
+  LogIn,
   QrCode,
   ShieldCheck,
-  Sparkles,
-  X,
-  RotateCcw,
-  ExternalLink,
 } from 'lucide-react';
-import type { PassSettings, PassState } from '../types/story';
-import {
-  formatDateBR,
-  generateDemoPixCopyPaste,
-  isPassCurrentlyActive,
-} from '../utils/accessRules';
+import type { PassSettings, StudentSession } from '../types/story';
 import {
   DEFAULT_PASS_SETTINGS,
   formatCurrencyBRL,
@@ -25,27 +17,29 @@ import {
   formatPlanFrequencyLabel,
   validateAsaasUrl,
 } from '../utils/passSettings';
+import { formatExpiresAtBR, isStudentPassValid } from '../utils/studentPass';
 
 interface PassViewProps {
-  passState: PassState;
+  studentSession: StudentSession | null;
   passSettings?: PassSettings;
-  onActivatePass: () => void;
-  onResetToFreeMode: () => void;
+  onOpenLogin: () => void;
   onGoToShelf: () => void;
 }
 
 export const PassView: React.FC<PassViewProps> = ({
-  passState,
+  studentSession,
   passSettings = DEFAULT_PASS_SETTINGS,
-  onActivatePass,
-  onResetToFreeMode,
+  onOpenLogin,
   onGoToShelf,
 }) => {
-  const [showPixModal, setShowPixModal] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [justActivated, setJustActivated] = useState(false);
+  const [showUnavailableNotice, setShowUnavailableNotice] = useState(false);
 
-  const passActive = isPassCurrentlyActive(passState);
+  // Active pass badge is shown ONLY when a real Supabase student is logged in with has_pass = true and non-expired expires_at
+  const hasValidStudentPass = isStudentPassValid(studentSession);
+  const expiresAtFormatted = hasValidStudentPass
+    ? formatExpiresAtBR(studentSession?.expiresAt)
+    : null;
+
   const formattedPrice = formatCurrencyBRL(passSettings.price);
   const durationLabel = formatDurationLabel(passSettings.durationMonths);
   const frequencyLabel = formatPlanFrequencyLabel(passSettings.durationMonths);
@@ -67,29 +61,6 @@ export const PassView: React.FC<PassViewProps> = ({
     ],
     [durationLabel, passSettings.durationMonths]
   );
-
-  const pixCode = useMemo(
-    () =>
-      generateDemoPixCopyPaste(`${passSettings.durationMonths}MESES2026`),
-    [passSettings.durationMonths]
-  );
-
-  const handleCopyPix = async () => {
-    try {
-      await navigator.clipboard.writeText(pixCode);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2500);
-    } catch {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2500);
-    }
-  };
-
-  const handleSimulateApproval = () => {
-    onActivatePass();
-    setShowPixModal(false);
-    setJustActivated(true);
-  };
 
   return (
     <div className="space-y-6 pb-8 max-w-2xl mx-auto">
@@ -117,27 +88,34 @@ export const PassView: React.FC<PassViewProps> = ({
             Apenas {formattedPrice} no Pix • Sem mensalidade e sem cartão preso!
           </p>
 
-          {passActive && (
-            <div className="mt-4 rounded-2xl bg-[#16A34A]/20 border border-[#4ADE80]/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          {hasValidStudentPass && studentSession && (
+            <div
+              data-testid="pass-active-banner"
+              className="mt-4 rounded-2xl bg-[#16A34A]/20 border border-[#4ADE80]/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+            >
               <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <CheckCircle2 className="w-5 h-5 text-[#4ADE80] shrink-0" />
                 <span>
-                  Passe Ativo • {durationLabel} (válido até{' '}
-                  <strong className="tabular-nums text-[#FBD705]">
-                    {formatDateBR(passState.expiresAt)}
-                  </strong>
-                  )
+                  {expiresAtFormatted ? (
+                    <>
+                      Passe Ativo (válido até{' '}
+                      <strong className="tabular-nums text-[#FBD705]">
+                        {expiresAtFormatted}
+                      </strong>
+                      )
+                    </>
+                  ) : (
+                    'Passe Ativo • Acesso completo liberado'
+                  )}
                 </span>
               </div>
-              {justActivated && (
-                <button
-                  type="button"
-                  onClick={onGoToShelf}
-                  className="text-xs font-extrabold underline text-[#FBD705] hover:text-white"
-                >
-                  Ir para a Estante →
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onGoToShelf}
+                className="text-xs font-extrabold underline text-[#FBD705] hover:text-white"
+              >
+                Ir para a Estante →
+              </button>
             </div>
           )}
         </div>
@@ -187,8 +165,8 @@ export const PassView: React.FC<PassViewProps> = ({
             </div>
           </div>
 
-          {/* Primary Action Button (opens Asaas URL in new tab when configured, otherwise built-in Pix modal) */}
-          <div className="space-y-2.5">
+          {/* Primary Action Button: opens real Asaas link in new tab (no local simulation) */}
+          <div className="space-y-3">
             {safeAsaasUrl ? (
               <a
                 href={safeAsaasUrl}
@@ -202,181 +180,51 @@ export const PassView: React.FC<PassViewProps> = ({
                 <ExternalLink className="w-4 h-4 text-[#08142B]/70 shrink-0" />
               </a>
             ) : (
-              <button
-                type="button"
-                data-testid="pass-generate-pix-button"
-                onClick={() => setShowPixModal(true)}
-                className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all"
-              >
-                <QrCode className="w-5 h-5 text-[#005EB2] shrink-0" />
-                <span>GERAR PIX • {formattedPrice}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="pass-generate-pix-button"
+                  onClick={() => setShowUnavailableNotice(true)}
+                  className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all"
+                >
+                  <QrCode className="w-5 h-5 text-[#005EB2] shrink-0" />
+                  <span>GERAR PIX • {formattedPrice}</span>
+                </button>
+                {showUnavailableNotice && (
+                  <div
+                    role="status"
+                    className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] p-3.5 text-xs font-bold text-[#022359] dark:text-[#E2E8F0] flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 text-[#005EB2] dark:text-[#FBD705] shrink-0 mt-0.5" />
+                    <span>
+                      O link de pagamento Pix está sendo atualizado pela equipe
+                      da Shino School. Em instantes estará disponível por aqui.
+                    </span>
+                  </div>
+                )}
+              </>
             )}
+
             <p className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#022359]/70 dark:text-[#94A3B8] text-center">
               <ShieldCheck className="w-4 h-4 text-[#005EB2] dark:text-[#FBD705] shrink-0" />
-              Pagamento via Asaas • Liberação automática
+              Pagamento via Asaas • Após a confirmação, acesse com seu e-mail
             </p>
+
+            {!hasValidStudentPass && (
+              <div className="pt-2 border-t border-[#D5E6F6] dark:border-[rgba(148,163,184,0.16)] flex justify-center">
+                <button
+                  type="button"
+                  onClick={onOpenLogin}
+                  className="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-[#005EB2] dark:text-[#FBD705] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33] inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <LogIn className="w-4 h-4" />
+                  Já pagou ou é aluno? Entrar com seu e-mail
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </section>
-
-      {/* Discreet Test Control to Return to Free Mode */}
-      <div className="flex flex-col items-center gap-2 pt-1">
-        <button
-          type="button"
-          onClick={() => {
-            onResetToFreeMode();
-            setJustActivated(false);
-          }}
-          className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] hover:text-[#FC2E5E] dark:hover:text-[#FC2E5E] hover:bg-white/60 dark:hover:bg-[#112240] inline-flex items-center gap-1.5 transition-colors"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          Voltar para Modo Gratuito
-        </button>
-      </div>
-
-      {/* Asaas-Ready Pix Checkout Modal */}
-      {showPixModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#040B1A]/80 backdrop-blur-md p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pix-modal-title"
-        >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
-            <div className="w-10 h-1.5 rounded-full bg-[#022359]/20 dark:bg-[#94A3B8]/35 mx-auto mt-3 sm:hidden" />
-
-            <div className="p-5 sm:p-6 space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#005EB2] dark:text-[#FBD705]">
-                    Checkout Pix • Integração Asaas
-                  </p>
-                  <h3
-                    id="pix-modal-title"
-                    className="font-display text-xl font-bold text-[#022359] dark:text-[#F1F5F9] mt-0.5"
-                  >
-                    Pague {formattedPrice} via Pix
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowPixModal(false)}
-                  aria-label="Fechar modal de pagamento Pix"
-                  className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 rounded-xl flex items-center justify-center text-[#022359]/70 dark:text-[#94A3B8] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Simulated Crisp QR Code */}
-              <div className="flex flex-col items-center">
-                <div className="p-3.5 rounded-2xl bg-white border-2 border-[#005EB2] shadow-md">
-                  <svg
-                    width="176"
-                    height="176"
-                    viewBox="0 0 21 21"
-                    className="block"
-                    role="img"
-                    aria-label={`QR Code Pix Passe Shino Stories ${formattedPrice}`}
-                  >
-                    <rect width="21" height="21" fill="#FFFFFF" />
-                    {/* Top-left finder */}
-                    <rect x="1" y="1" width="5" height="5" fill="#022359" />
-                    <rect x="2" y="2" width="3" height="3" fill="#FFFFFF" />
-                    <rect x="3" y="3" width="1" height="1" fill="#022359" />
-                    {/* Top-right finder */}
-                    <rect x="15" y="1" width="5" height="5" fill="#022359" />
-                    <rect x="16" y="2" width="3" height="3" fill="#FFFFFF" />
-                    <rect x="17" y="3" width="1" height="1" fill="#022359" />
-                    {/* Bottom-left finder */}
-                    <rect x="1" y="15" width="5" height="5" fill="#022359" />
-                    <rect x="2" y="16" width="3" height="3" fill="#FFFFFF" />
-                    <rect x="3" y="17" width="1" height="1" fill="#022359" />
-                    {/* Data modules */}
-                    {[
-                      [8, 1], [10, 1], [12, 1], [8, 3], [9, 3], [11, 3], [13, 3],
-                      [8, 5], [12, 5], [1, 8], [3, 8], [5, 8], [7, 8], [10, 8], [13, 8], [16, 8], [19, 8],
-                      [2, 10], [4, 10], [8, 10], [11, 10], [14, 10], [17, 10], [18, 10],
-                      [1, 12], [5, 12], [7, 12], [9, 12], [12, 12], [15, 12], [19, 12],
-                      [8, 14], [10, 14], [13, 14], [16, 14], [18, 14],
-                      [8, 16], [9, 16], [12, 16], [14, 16], [17, 16], [19, 16],
-                      [8, 18], [11, 18], [13, 18], [15, 18], [18, 18],
-                      [9, 19], [12, 19], [16, 19], [19, 19],
-                    ].map(([x, y], i) => (
-                      <rect
-                        key={i}
-                        x={x}
-                        y={y}
-                        width="1.05"
-                        height="1.05"
-                        fill="#022359"
-                      />
-                    ))}
-                    {/* Center Shino accent square */}
-                    <rect x="9" y="9" width="3" height="3" rx="0.5" fill="#005EB2" />
-                    <circle cx="10.5" cy="10.5" r="0.8" fill="#FBD705" />
-                  </svg>
-                </div>
-                <p className="mt-2.5 text-xs font-bold text-[#022359]/75 dark:text-[#94A3B8] text-center">
-                  Escaneie com o app do seu banco ou copie o código Pix abaixo
-                </p>
-              </div>
-
-              {/* Pix Copia e Cola */}
-              <div className="space-y-2">
-                <label
-                  htmlFor="pix-copy-code"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8]"
-                >
-                  Pix Copia e Cola
-                </label>
-                <div className="flex items-stretch gap-2">
-                  <input
-                    id="pix-copy-code"
-                    type="text"
-                    readOnly
-                    value={pixCode}
-                    className="flex-1 min-w-0 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] px-3 py-2.5 font-mono text-xs text-[#022359] dark:text-[#E2E8F0] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCopyPix}
-                    className="min-h-[44px] px-3.5 rounded-xl bg-[#005EB2] dark:bg-[#1D6FD6] hover:bg-[#004c91] dark:hover:bg-[#257BE6] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        Copiado!
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-4 h-4" />
-                        Copiar
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Instant Test Approval Button */}
-              <div className="pt-1 border-t border-[#D5E6F6] dark:border-[rgba(148,163,184,0.16)] space-y-2">
-                <button
-                  type="button"
-                  onClick={handleSimulateApproval}
-                  className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#16A34A] hover:bg-[#15803D] active:scale-[0.98] text-white font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
-                >
-                  <Sparkles className="w-5 h-5" />
-                  Simular Pagamento Aprovado
-                </button>
-                <p className="text-[11px] font-semibold text-center text-[#022359]/65 dark:text-[#94A3B8]">
-                  Modo de demonstração: libera imediatamente +{durationLabel} de Passe Ativo para teste.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

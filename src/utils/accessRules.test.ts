@@ -39,26 +39,57 @@ test('addMonths adds 6 months accurately without day overflow', () => {
   assert.equal(plusSix.getDate(), 28);
 });
 
-test('createActivatedPass and StudentSession unlock exclusive stories cleanly', () => {
+test('StudentSession with valid expiresAt unlocks exclusive stories and blocks expired or simulated passes', () => {
   const now = new Date('2026-06-15T12:00:00.000Z');
   const activePass = createActivatedPass(now);
   const freePass = createFreeModePass();
-  const studentWithPass: StudentSession = {
+  const studentWithValidPass: StudentSession = {
     id: 'st-1',
     email: 'mae@shinoschool.com.br',
     name: 'Família Silva',
     hasPass: true,
+    expiresAt: '2026-12-15T23:59:59.000Z',
     loggedInAt: now.toISOString(),
   };
+  const studentWithNoExpiry: StudentSession = {
+    ...studentWithValidPass,
+    id: 'st-2',
+    expiresAt: null,
+  };
+  const studentWithExpiredPass: StudentSession = {
+    ...studentWithValidPass,
+    id: 'st-3',
+    expiresAt: '2026-06-01T23:59:59.000Z',
+  };
 
+  // Simulated local PassState alone NEVER unlocks exclusive stories
   assert.equal(isPassCurrentlyActive(activePass, now), true);
-  assert.equal(canReadStory({ accessType: 'gratis' }, activePass, now), true);
-  assert.equal(canReadStory({ accessType: 'exclusivo' }, activePass, now), true);
+  assert.equal(hasFullLibraryAccess(activePass, null, now), false);
+  assert.equal(canReadStory({ accessType: 'gratis' }, activePass, now, null), true);
+  assert.equal(canReadStory({ accessType: 'exclusivo' }, activePass, now, null), false);
 
-  // Student email session with has_pass = true unlocks exclusive stories even when local Pix pass is inactive
-  assert.equal(hasFullLibraryAccess(freePass, studentWithPass, now), true);
+  // Logged-in student with hasPass = true and future expiresAt unlocks exclusive stories
+  assert.equal(hasFullLibraryAccess(freePass, studentWithValidPass, now), true);
   assert.equal(
-    canReadStory({ accessType: 'exclusivo' }, freePass, now, studentWithPass),
+    canReadStory({ accessType: 'exclusivo' }, freePass, now, studentWithValidPass),
+    true
+  );
+
+  // Logged-in student with hasPass = true and null expiresAt unlocks exclusive stories
+  assert.equal(hasFullLibraryAccess(freePass, studentWithNoExpiry, now), true);
+  assert.equal(
+    canReadStory({ accessType: 'exclusivo' }, freePass, now, studentWithNoExpiry),
+    true
+  );
+
+  // Expired student pass blocks exclusive stories while keeping free stories accessible
+  assert.equal(hasFullLibraryAccess(freePass, studentWithExpiredPass, now), false);
+  assert.equal(
+    canReadStory({ accessType: 'exclusivo' }, freePass, now, studentWithExpiredPass),
+    false
+  );
+  assert.equal(
+    canReadStory({ accessType: 'gratis' }, freePass, now, studentWithExpiredPass),
     true
   );
 
@@ -73,11 +104,14 @@ test('createActivatedPass and StudentSession unlock exclusive stories cleanly', 
     true
   );
 
-  // After 6 months + 1 day, pass expires and exclusive stories lock again
+  // After student's expiresAt passes, exclusive stories lock automatically
   const afterExpiry = new Date('2026-12-16T12:00:00.000Z');
-  assert.equal(isPassCurrentlyActive(activePass, afterExpiry), false);
   assert.equal(
-    canReadStory({ accessType: 'exclusivo' }, activePass, afterExpiry, null),
+    hasFullLibraryAccess(freePass, studentWithValidPass, afterExpiry),
+    false
+  );
+  assert.equal(
+    canReadStory({ accessType: 'exclusivo' }, freePass, afterExpiry, studentWithValidPass),
     false
   );
 });

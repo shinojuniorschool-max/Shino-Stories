@@ -1,5 +1,6 @@
 import React from 'react';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react';
+import { isChunkLoadError, trySingleAutoReload } from '../utils/chunkRecovery';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -7,6 +8,7 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  isAutoReloading: boolean;
   errorName: string;
   errorMessage: string;
   componentStack: string;
@@ -15,6 +17,7 @@ interface ErrorBoundaryState {
 /**
  * Top-level ErrorBoundary so older tablets or unexpected runtime failures show
  * a clear diagnostic message and recovery actions instead of a blank screen.
+ * Automatically performs a single silent reload when a stale deploy chunk fails to load.
  */
 export class ErrorBoundary extends React.Component<
   ErrorBoundaryProps,
@@ -24,6 +27,7 @@ export class ErrorBoundary extends React.Component<
     super(props);
     this.state = {
       hasError: false,
+      isAutoReloading: false,
       errorName: '',
       errorMessage: '',
       componentStack: '',
@@ -50,6 +54,12 @@ export class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: unknown, info: React.ErrorInfo): void {
     try {
+      // If a fresh Vercel deploy replaced a lazy chunk, silently reload ONCE before showing an error
+      if (isChunkLoadError(error) && trySingleAutoReload()) {
+        this.setState({ isAutoReloading: true });
+        return;
+      }
+
       const stack = info?.componentStack ? String(info.componentStack).trim() : '';
       if (stack) {
         this.setState({ componentStack: stack });
@@ -68,6 +78,7 @@ export class ErrorBoundary extends React.Component<
     } catch {
       this.setState({
         hasError: false,
+        isAutoReloading: false,
         errorName: '',
         errorMessage: '',
         componentStack: '',
@@ -78,6 +89,7 @@ export class ErrorBoundary extends React.Component<
   handleRetry = (): void => {
     this.setState({
       hasError: false,
+      isAutoReloading: false,
       errorName: '',
       errorMessage: '',
       componentStack: '',
@@ -87,6 +99,20 @@ export class ErrorBoundary extends React.Component<
   render(): React.ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
+    }
+
+    if (this.state.isAutoReloading) {
+      return (
+        <div
+          role="status"
+          className="min-h-screen-safe w-full flex flex-col items-center justify-center gap-3 p-6 bg-[#08142B] text-[#F1F5F9]"
+        >
+          <Loader2 className="w-8 h-8 animate-spin text-[#FBD705]" />
+          <p className="font-display font-bold text-base">
+            Atualizando o Shino Stories...
+          </p>
+        </div>
+      );
     }
 
     const { errorName, errorMessage } = this.state;

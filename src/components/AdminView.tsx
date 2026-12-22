@@ -22,6 +22,8 @@ import {
   Crown,
   QrCode,
   ExternalLink,
+  Calendar,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   AccessType,
@@ -60,6 +62,17 @@ import {
   parsePriceInput,
   validateAsaasUrl,
 } from '../utils/passSettings';
+import {
+  countStudentsByStatus,
+  dateInputToExpiresAtIso,
+  filterStudentsByStatus,
+  formatExpiresAtBR,
+  getDefaultExpiresDateInput,
+  getRemainingDays,
+  getStudentPassStatus,
+  toDateInputValue,
+  type StudentStatusFilter,
+} from '../utils/studentPass';
 import { extractPdfMetadataAndCover } from '../services/pdfService';
 import { StoryCoverArt } from './StoryCoverArt';
 
@@ -83,9 +96,15 @@ interface AdminViewProps {
   onAddStudent: (
     email: string,
     name: string,
-    hasPass: boolean
+    hasPass: boolean,
+    expiresAt: string | null
   ) => Promise<void>;
   onToggleStudentPass: (studentId: string) => Promise<void>;
+  onUpdateStudentExpiresAt?: (
+    studentId: string,
+    expiresAt: string | null
+  ) => Promise<void>;
+  onRenewStudent?: (student: StudentAccess) => Promise<void>;
   onDeleteStudent: (studentId: string) => Promise<void>;
   onSavePassSettings?: (input: UpdatePassSettingsInput) => Promise<void>;
   onExitAdmin?: () => void;
@@ -109,6 +128,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onDeleteCategory,
   onAddStudent,
   onToggleStudentPass,
+  onUpdateStudentExpiresAt,
+  onRenewStudent,
   onDeleteStudent,
   onSavePassSettings,
   onExitAdmin,
@@ -187,11 +208,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
     string | null
   >(null);
 
-  // Student Access Form State (matches Supabase "students" table: email, name, has_pass)
+  // Student Access Form State (matches Supabase "students" table: email, name, has_pass, expires_at)
   const [studentName, setStudentName] = useState('');
   const [studentEmail, setStudentEmail] = useState('');
   const [studentHasPass, setStudentHasPass] = useState(true);
+  const [studentExpiresDate, setStudentExpiresDate] = useState(() =>
+    getDefaultExpiresDateInput(passSettings.durationMonths)
+  );
+  const [studentExpiresTouched, setStudentExpiresTouched] = useState(false);
   const [savingStudent, setSavingStudent] = useState(false);
+  const [studentStatusFilter, setStudentStatusFilter] =
+    useState<StudentStatusFilter>('todos');
+  const [renewingStudentId, setRenewingStudentId] = useState<string | null>(
+    null
+  );
+  const [editingExpiresStudentId, setEditingExpiresStudentId] = useState<
+    string | null
+  >(null);
+  const [editingExpiresDate, setEditingExpiresDate] = useState('');
+  const [savingExpiresStudentId, setSavingExpiresStudentId] = useState<
+    string | null
+  >(null);
   const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<
     string | null
   >(null);
@@ -231,6 +268,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
     passSettings.promoBadge,
     passSettings.asaasUrl,
   ]);
+
+  // Keep default expires_at in sync with settings.duration_months unless manually edited
+  useEffect(() => {
+    if (!studentExpiresTouched) {
+      setStudentExpiresDate(
+        getDefaultExpiresDateInput(passSettings.durationMonths)
+      );
+    }
+  }, [passSettings.durationMonths, studentExpiresTouched]);
 
   // Keep PDF upload category select synchronized when categories change
   useEffect(() => {
@@ -657,19 +703,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
 
+    const expiresAtIso = dateInputToExpiresAtIso(studentExpiresDate);
+
     setSavingStudent(true);
     try {
       await onAddStudent(
         studentEmail.trim().toLowerCase(),
         studentName.trim(),
-        studentHasPass
+        studentHasPass,
+        expiresAtIso
       );
+      const savedDateBR = formatExpiresAtBR(expiresAtIso);
       setStudentName('');
       setStudentEmail('');
       setStudentHasPass(true);
+      setStudentExpiresTouched(false);
+      setStudentExpiresDate(
+        getDefaultExpiresDateInput(passSettings.durationMonths)
+      );
       setStudentFeedback({
         type: 'success',
-        message: 'Aluno salvo na tabela students do Supabase!',
+        message: savedDateBR
+          ? `Aluno salvo no Supabase com validade até ${savedDateBR}!`
+          : 'Aluno salvo na tabela students do Supabase!',
       });
     } catch (err) {
       setStudentFeedback({
@@ -696,6 +752,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
             ? err.message
             : 'Erro ao atualizar passe do aluno.',
       });
+    }
+  };
+
+  const handleRenewStudentClick = async (student: StudentAccess) => {
+    if (!onRenewStudent) return;
+    setStudentFeedback(null);
+    setRenewingStudentId(student.id);
+    try {
+      await onRenewStudent(student);
+      setStudentFeedback({
+        type: 'success',
+        message: `Passe de ${student.name || student.email} renovado com +${formatDurationLabel(
+          passSettings.durationMonths
+        )}!`,
+      });
+    } catch (err) {
+      setStudentFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao renovar passe do aluno.',
+      });
+    } finally {
+      setRenewingStudentId(null);
+    }
+  };
+
+  const handleStartEditStudentExpires = (student: StudentAccess) => {
+    setStudentFeedback(null);
+    setConfirmDeleteStudentId(null);
+    setEditingExpiresStudentId(student.id);
+    setEditingExpiresDate(toDateInputValue(student.expiresAt));
+  };
+
+  const handleSaveStudentExpires = async (student: StudentAccess) => {
+    if (!onUpdateStudentExpiresAt) return;
+    setStudentFeedback(null);
+    setSavingExpiresStudentId(student.id);
+    try {
+      const nextIso = dateInputToExpiresAtIso(editingExpiresDate);
+      await onUpdateStudentExpiresAt(student.id, nextIso);
+      const formatted = formatExpiresAtBR(nextIso);
+      setEditingExpiresStudentId(null);
+      setStudentFeedback({
+        type: 'success',
+        message: formatted
+          ? `Validade de ${student.name || student.email} atualizada para ${formatted}.`
+          : `Data de vencimento removida para ${student.name || student.email}.`,
+      });
+    } catch (err) {
+      setStudentFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao atualizar validade do aluno.',
+      });
+    } finally {
+      setSavingExpiresStudentId(null);
     }
   };
 
@@ -1873,238 +1989,465 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* SUB-TAB 3: Manage Students / Acessos ("students" table) */}
-      {activeSubTab === 'alunos' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Add Student Form */}
-          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
-            <div>
-              <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
-                Liberar Acesso do Aluno
-              </h2>
-              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
-                Salvo na tabela <span className="font-mono">students</span> do
-                Supabase. Alunos com Passe Ativo liberam todos os livros ao
-                entrar pelo e-mail.
-              </p>
-            </div>
+      {activeSubTab === 'alunos' && (() => {
+        const studentCounts = countStudentsByStatus(students);
+        const filteredStudents = filterStudentsByStatus(
+          students,
+          studentStatusFilter
+        );
+        const renewDurationLabel = `+${formatDurationLabel(
+          passSettings.durationMonths
+        )}`;
 
-            <form onSubmit={handleAddStudentSubmit} className="space-y-4">
+        const filterButtons: {
+          key: StudentStatusFilter;
+          label: string;
+          count: number;
+          activeClass: string;
+        }[] = [
+          {
+            key: 'todos',
+            label: 'Todos',
+            count: studentCounts.todos,
+            activeClass:
+              'bg-[#005EB2] dark:bg-[#1D6FD6] text-white border-[#005EB2] dark:border-[#3888E0]',
+          },
+          {
+            key: 'ativos',
+            label: 'Ativos',
+            count: studentCounts.ativos,
+            activeClass:
+              'bg-[#16A34A] text-white border-[#16A34A]',
+          },
+          {
+            key: 'vence_em_breve',
+            label: 'Vencem em breve',
+            count: studentCounts.vence_em_breve,
+            activeClass:
+              'bg-[#D97706] text-white border-[#D97706]',
+          },
+          {
+            key: 'vencidos',
+            label: 'Vencidos',
+            count: studentCounts.vencidos,
+            activeClass:
+              'bg-[#DC2626] text-white border-[#DC2626]',
+          },
+        ];
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Add Student Form */}
+            <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
               <div>
-                <label
-                  htmlFor="student-name"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
-                >
-                  Nome do Aluno / Responsável
-                </label>
-                <input
-                  id="student-name"
-                  type="text"
-                  placeholder="Ex.: Família da Luísa"
-                  value={studentName}
-                  onChange={(e) => setStudentName(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
-                />
+                <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+                  Liberar Acesso do Aluno
+                </h2>
+                <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
+                  Salvo na tabela <span className="font-mono">students</span> do
+                  Supabase com controle automático de validade (
+                  <span className="font-mono">expires_at</span>).
+                </p>
               </div>
 
-              <div>
-                <label
-                  htmlFor="student-email"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
-                >
-                  E-mail do Responsável / Aluno
-                </label>
-                <input
-                  id="student-email"
-                  type="email"
-                  placeholder="responsavel@email.com.br"
-                  value={studentEmail}
-                  onChange={(e) => setStudentEmail(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
-                />
-              </div>
-
-              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3.5 flex items-center justify-between gap-3">
+              <form onSubmit={handleAddStudentSubmit} className="space-y-4">
                 <div>
-                  <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
-                    Passe Ativo (has_pass)
-                  </p>
-                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8]">
-                    {studentHasPass
-                      ? 'Liberado — acessa todos os livros exclusivos'
-                      : 'Inativo — apenas livros gratuitos'}
+                  <label
+                    htmlFor="student-name"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
+                  >
+                    Nome do Aluno / Responsável
+                  </label>
+                  <input
+                    id="student-name"
+                    type="text"
+                    placeholder="Ex.: Família da Luísa"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="student-email"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
+                  >
+                    E-mail do Responsável / Aluno
+                  </label>
+                  <input
+                    id="student-email"
+                    type="email"
+                    placeholder="responsavel@email.com.br"
+                    value={studentEmail}
+                    onChange={(e) => setStudentEmail(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label
+                      htmlFor="student-expires-at"
+                      className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8]"
+                    >
+                      Validade do Passe (expires_at)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentExpiresTouched(false);
+                        setStudentExpiresDate(
+                          getDefaultExpiresDateInput(passSettings.durationMonths)
+                        );
+                      }}
+                      className="text-[11px] font-bold text-[#005EB2] dark:text-[#FBD705] hover:underline"
+                    >
+                      Padrão ({renewDurationLabel})
+                    </button>
+                  </div>
+                  <input
+                    id="student-expires-at"
+                    data-testid="student-expires-input"
+                    type="date"
+                    value={studentExpiresDate}
+                    onChange={(e) => {
+                      setStudentExpiresTouched(true);
+                      setStudentExpiresDate(e.target.value);
+                    }}
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  />
+                  <p className="mt-1 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
+                    Preenchido automaticamente com hoje +{' '}
+                    {formatDurationLabel(passSettings.durationMonths)} (editável
+                    manualmente).
                   </p>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={studentHasPass}
-                  aria-label="Alternar status inicial do Passe do aluno"
-                  onClick={() => setStudentHasPass((prev) => !prev)}
-                  className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
-                    studentHasPass
-                      ? 'bg-[#16A34A]'
-                      : 'bg-[#94A3B8] dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-                      studentHasPass ? 'translate-x-5' : 'translate-x-0'
+
+                <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3.5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
+                      Passe Ativo (has_pass)
+                    </p>
+                    <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8]">
+                      {studentHasPass
+                        ? 'Liberado — acessa todos os livros exclusivos'
+                        : 'Inativo — apenas livros gratuitos'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={studentHasPass}
+                    aria-label="Alternar status inicial do Passe do aluno"
+                    onClick={() => setStudentHasPass((prev) => !prev)}
+                    className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                      studentHasPass
+                        ? 'bg-[#16A34A]'
+                        : 'bg-[#94A3B8] dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]'
                     }`}
-                  />
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                        studentHasPass ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {studentFeedback && (
+                  <div
+                    role="alert"
+                    className={`rounded-xl p-3 text-xs font-bold flex items-start gap-2 ${
+                      studentFeedback.type === 'success'
+                        ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80]'
+                        : 'bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E]'
+                    }`}
+                  >
+                    {studentFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    )}
+                    <span>{studentFeedback.message}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingStudent}
+                  className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                >
+                  {savingStudent ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      Salvando aluno...
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-5 h-5" />
+                      Cadastrar Aluno
+                    </>
+                  )}
                 </button>
+              </form>
+            </section>
+
+            {/* Students List with Status Badges, Quick Filters, Inline Date Edit, and +X meses Renewal */}
+            <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+                  Alunos e Acessos
+                </h2>
+                <span className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
+                  {filteredStudents.length} de {students.length}{' '}
+                  {students.length === 1 ? 'registro' : 'registros'}
+                </span>
               </div>
 
-              {studentFeedback && (
-                <div
-                  role="alert"
-                  className={`rounded-xl p-3 text-xs font-bold flex items-start gap-2 ${
-                    studentFeedback.type === 'success'
-                      ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80]'
-                      : 'bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E]'
-                  }`}
-                >
-                  {studentFeedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  )}
-                  <span>{studentFeedback.message}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={savingStudent}
-                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+              {/* Quick Status Filter Bar */}
+              <div
+                data-testid="student-status-filters"
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="Filtrar alunos por status do passe"
               >
-                {savingStudent ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    Salvando aluno...
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-5 h-5" />
-                    Cadastrar Aluno
-                  </>
-                )}
-              </button>
-            </form>
-          </section>
-
-          {/* Students List */}
-          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
-                Alunos e Acessos
-              </h2>
-              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
-                {students.length}{' '}
-                {students.length === 1 ? 'registro' : 'registros'}
-              </span>
-            </div>
-
-            {students.length === 0 ? (
-              <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
-                Nenhum aluno cadastrado na tabela students ainda.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
-                {students.map((student) => {
-                  const isConfirming = confirmDeleteStudentId === student.id;
+                {filterButtons.map((btn) => {
+                  const isActive = studentStatusFilter === btn.key;
                   return (
-                    <div
-                      key={student.id}
-                      className="py-3.5 first:pt-0 last:pb-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                    <button
+                      key={btn.key}
+                      type="button"
+                      data-testid={`student-filter-${btn.key}`}
+                      aria-pressed={isActive}
+                      onClick={() => setStudentStatusFilter(btn.key)}
+                      className={`min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
+                        isActive
+                          ? btn.activeClass
+                          : 'bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A]'
+                      }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
-                          {student.name || 'Aluno Shino School'}
-                        </p>
-                        <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] truncate">
-                          {student.email}
-                        </p>
-                        <p className="mt-0.5 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
-                          Cadastrado em {formatDateBR(student.createdAt)} ·{' '}
-                          <span
-                            className={
-                              student.hasPass
-                                ? 'text-[#15803D] dark:text-[#4ADE80] font-extrabold'
-                                : 'text-[#C50606] dark:text-[#FC2E5E] font-extrabold'
-                            }
-                          >
-                            {student.hasPass ? 'Passe Ativo' : 'Sem Passe'}
-                          </span>
-                        </p>
-                      </div>
+                      <span>{btn.label}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-white dark:bg-[#112240] text-[#022359]/75 dark:text-[#94A3B8]'
+                        }`}
+                      >
+                        {btn.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={student.hasPass}
-                          aria-label={`${
-                            student.hasPass ? 'Desativar' : 'Ativar'
-                          } passe de ${student.email}`}
-                          onClick={() =>
-                            handleToggleStudentPassClick(student.id)
-                          }
-                          className={`relative w-12 h-7 rounded-full transition-colors ${
-                            student.hasPass
-                              ? 'bg-[#16A34A]'
-                              : 'bg-[#94A3B8] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]'
-                          }`}
-                        >
-                          <span
-                            className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-                              student.hasPass
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
-                        </button>
+              {students.length === 0 ? (
+                <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
+                  Nenhum aluno cadastrado na tabela students ainda.
+                </p>
+              ) : filteredStudents.length === 0 ? (
+                <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
+                  Nenhum aluno encontrado neste filtro.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
+                  {filteredStudents.map((student) => {
+                    const isConfirming = confirmDeleteStudentId === student.id;
+                    const isRenewing = renewingStudentId === student.id;
+                    const isEditingExpires =
+                      editingExpiresStudentId === student.id;
+                    const isSavingExpires =
+                      savingExpiresStudentId === student.id;
+                    const passStatus = getStudentPassStatus(student);
+                    const expiresBR = formatExpiresAtBR(student.expiresAt);
+                    const remainingDays = getRemainingDays(student.expiresAt);
 
-                        {isConfirming ? (
-                          <div className="flex items-center gap-1">
+                    return (
+                      <div
+                        key={student.id}
+                        className="py-4 first:pt-0 last:pb-0 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
+                                {student.name || 'Aluno Shino School'}
+                              </p>
+                              {/* Colored Status Badge: Verde Ativo / Amarelo Vence em breve / Vermelho Vencido */}
+                              {passStatus === 'ativo' && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80] border border-[#16A34A]/35">
+                                  Ativo
+                                </span>
+                              )}
+                              {passStatus === 'vence_em_breve' && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-[#F59E0B]/20 text-[#B45309] dark:text-[#FBBF24] border border-[#F59E0B]/40">
+                                  Vence em breve
+                                  {remainingDays !== null && remainingDays >= 0
+                                    ? ` · ${remainingDays}d`
+                                    : ''}
+                                </span>
+                              )}
+                              {passStatus === 'vencido' && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] border border-[#FC2E5E]/35">
+                                  Vencido
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] truncate">
+                              {student.email}
+                            </p>
+
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
+                              <span>
+                                Cadastrado em {formatDateBR(student.createdAt)}
+                              </span>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-1 font-bold text-[#022359]/85 dark:text-[#E2E8F0]">
+                                <Calendar className="w-3 h-3 text-[#005EB2] dark:text-[#FBD705]" />
+                                {expiresBR
+                                  ? `Válido até ${expiresBR}`
+                                  : 'Sem vencimento'}
+                              </span>
+                              {onUpdateStudentExpiresAt && !isEditingExpires && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleStartEditStudentExpires(student)
+                                  }
+                                  className="text-[#005EB2] dark:text-[#60A5FA] hover:underline font-bold"
+                                >
+                                  Alterar data
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {/* 1-click renewal button (+6 meses or dynamic settings.duration_months) */}
+                            {onRenewStudent && (
+                              <button
+                                type="button"
+                                disabled={isRenewing}
+                                data-testid={`renew-student-${student.id}`}
+                                onClick={() => handleRenewStudentClick(student)}
+                                title={`Renovar passe com ${renewDurationLabel}`}
+                                className="min-h-[36px] px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-xs transition-colors"
+                              >
+                                {isRenewing ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                )}
+                                <span>{renewDurationLabel}</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
+                              role="switch"
+                              aria-checked={student.hasPass}
+                              aria-label={`${
+                                student.hasPass ? 'Desativar' : 'Ativar'
+                              } passe de ${student.email}`}
                               onClick={() =>
-                                handleDeleteStudentConfirm(student)
+                                handleToggleStudentPassClick(student.id)
                               }
-                              aria-label={`Confirmar remoção de ${student.email}`}
-                              className="min-h-[38px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold"
+                              className={`relative w-12 h-7 rounded-full transition-colors ${
+                                student.hasPass
+                                  ? 'bg-[#16A34A]'
+                                  : 'bg-[#94A3B8] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]'
+                              }`}
                             >
-                              Excluir
+                              <span
+                                className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                                  student.hasPass
+                                    ? 'translate-x-5'
+                                    : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+
+                            {isConfirming ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteStudentConfirm(student)
+                                  }
+                                  aria-label={`Confirmar remoção de ${student.email}`}
+                                  className="min-h-[36px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold"
+                                >
+                                  Excluir
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteStudentId(null)}
+                                  className="min-h-[36px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-xs font-bold"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDeleteStudentId(student.id)
+                                }
+                                aria-label={`Remover aluno ${student.email}`}
+                                className="min-h-[36px] min-w-[36px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Inline Manual Expiration Date Editor */}
+                        {isEditingExpires && (
+                          <div className="rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] p-3 flex flex-wrap items-center gap-2">
+                            <input
+                              type="date"
+                              aria-label={`Editar data de validade de ${student.email}`}
+                              value={editingExpiresDate}
+                              onChange={(e) =>
+                                setEditingExpiresDate(e.target.value)
+                              }
+                              className="min-h-[38px] rounded-lg bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] px-2.5 text-xs font-bold text-[#022359] dark:text-[#E7F1F9]"
+                            />
+                            <button
+                              type="button"
+                              disabled={isSavingExpires}
+                              onClick={() => handleSaveStudentExpires(student)}
+                              className="min-h-[38px] px-3 rounded-lg bg-[#005EB2] dark:bg-[#1D6FD6] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                            >
+                              {isSavingExpires ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              Salvar data
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteStudentId(null)}
-                              className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-xs font-bold"
+                              disabled={isSavingExpires}
+                              onClick={() => setEditingExpiresStudentId(null)}
+                              className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] text-xs font-bold text-[#022359] dark:text-[#E2E8F0]"
                             >
                               Cancelar
                             </button>
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmDeleteStudentId(student.id)
-                            }
-                            aria-label={`Remover aluno ${student.email}`}
-                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
                         )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-      )}
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* SUB-TAB 4: Pricing / Plan Settings (Supabase "settings" row id = 1) */}
       {activeSubTab === 'plano' && (() => {
@@ -2234,8 +2577,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   />
                   <p className="mt-1 text-[11px] font-semibold text-[#022359]/60 dark:text-[#94A3B8]">
                     Quando preenchido, o botão &quot;GERAR PIX&quot; abre este
-                    link do Asaas em uma nova aba. Deixe vazio para usar o modal
-                    Pix interno.
+                    link do Asaas em uma nova aba.
                   </p>
                 </div>
 
@@ -2331,7 +2673,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <p className="text-[11px] font-semibold text-center text-[#022359]/65 dark:text-[#94A3B8]">
                   {previewAsaasCheck.valid && previewAsaasCheck.normalized
                     ? 'Ação do botão: abre o link do Asaas em nova aba.'
-                    : 'Ação do botão: abre o modal Pix interno.'}
+                    : 'Preencha o link do Asaas acima para direcionar o pagamento.'}
                 </p>
               </div>
             </aside>

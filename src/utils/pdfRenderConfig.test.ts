@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   computeSafePdfRenderDimensions,
   detectHorizontalSwipe,
+  getAdjacentPagesToPreload,
   isAppleSafariEngine,
   isMobileOrIpadDevice,
+  isRenderCancelledError,
   MAX_PDF_CANVAS_WIDTH,
   MAX_PDF_DPR,
+  MAX_PDF_RENDER_SCALE,
   MOBILE_MAX_CANVAS_PIXELS,
   withTimeout,
 } from './pdfRenderConfig';
@@ -53,7 +56,7 @@ test('isMobileOrIpadDevice and isAppleSafariEngine detect iPadOS, iOS, and Andro
   );
 });
 
-test('computeSafePdfRenderDimensions caps DPR to <= 1.5 (<= 1.25 on iPad/Safari) and canvas width to <= 1400px', () => {
+test('computeSafePdfRenderDimensions caps width <= 1200px, scale <= 1.8, and DPR <= 1.75 (<= 1.5 on iPad/Safari)', () => {
   const ipadDims = computeSafePdfRenderDimensions({
     baseWidth: 600,
     baseHeight: 800,
@@ -66,28 +69,31 @@ test('computeSafePdfRenderDimensions caps DPR to <= 1.5 (<= 1.25 on iPad/Safari)
     maxTouchPoints: 5,
   });
 
-  assert.ok(ipadDims.effectiveDpr <= 1.25);
+  assert.ok(ipadDims.effectiveDpr <= 1.5);
+  assert.ok(ipadDims.renderScale <= MAX_PDF_RENDER_SCALE);
   assert.ok(ipadDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
   assert.ok(
     ipadDims.canvasWidth * ipadDims.canvasHeight <= MOBILE_MAX_CANVAS_PIXELS + 5000
   );
 
-  const androidDims = computeSafePdfRenderDimensions({
+  // High-DPI flagship Android phone (e.g. Galaxy S25 Ultra with DPR 3.5)
+  const s25UltraDims = computeSafePdfRenderDimensions({
     baseWidth: 600,
     baseHeight: 800,
-    maxWidth: 400,
-    maxHeight: 650,
-    devicePixelRatio: 3,
+    maxWidth: 412,
+    maxHeight: 780,
+    devicePixelRatio: 3.5,
     viewportWidth: 412,
     userAgent:
-      'Mozilla/5.0 (Linux; Android 12; Pixel) AppleWebKit/537.36 Chrome/100.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (Linux; Android 15; SM-S938B) AppleWebKit/537.36 Chrome/133.0.0.0 Mobile Safari/537.36',
     maxTouchPoints: 5,
   });
 
-  assert.ok(androidDims.effectiveDpr <= 1.45);
-  assert.ok(androidDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
+  assert.ok(s25UltraDims.effectiveDpr <= MAX_PDF_DPR);
+  assert.ok(s25UltraDims.renderScale <= MAX_PDF_RENDER_SCALE);
+  assert.ok(s25UltraDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
 
-  // Huge 4K desktop landscape page should still cap canvasWidth <= 1400 and DPR <= 1.5
+  // Huge 4K desktop landscape page still caps canvasWidth <= 1200, scale <= 1.8, DPR <= 1.75
   const desktop4kDims = computeSafePdfRenderDimensions({
     baseWidth: 1600,
     baseHeight: 900,
@@ -101,11 +107,35 @@ test('computeSafePdfRenderDimensions caps DPR to <= 1.5 (<= 1.25 on iPad/Safari)
   });
 
   assert.ok(desktop4kDims.effectiveDpr <= MAX_PDF_DPR);
+  assert.ok(desktop4kDims.renderScale <= MAX_PDF_RENDER_SCALE);
   assert.ok(desktop4kDims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
   assert.ok(
     Math.abs(desktop4kDims.canvasWidth / desktop4kDims.canvasHeight - 1600 / 900) <
       0.01
   );
+});
+
+test('getAdjacentPagesToPreload prioritizes next then previous and skips cached/out-of-bounds pages', () => {
+  const emptyCache = new Map<number, string>();
+  assert.deepEqual(getAdjacentPagesToPreload(1, 10, emptyCache), [2]);
+  assert.deepEqual(getAdjacentPagesToPreload(5, 10, emptyCache), [6, 4]);
+  assert.deepEqual(getAdjacentPagesToPreload(10, 10, emptyCache), [9]);
+  assert.deepEqual(getAdjacentPagesToPreload(1, 1, emptyCache), []);
+
+  const partialCache = new Map<number, string>([
+    [4, 'data:image/jpeg;base64,a'],
+    [6, 'data:image/jpeg;base64,b'],
+  ]);
+  assert.deepEqual(getAdjacentPagesToPreload(5, 10, partialCache), []);
+  assert.deepEqual(getAdjacentPagesToPreload(3, 10, partialCache), [2]);
+});
+
+test('isRenderCancelledError detects pdf.js cancellation exceptions cleanly', () => {
+  const cancelErr = new Error('Rendering cancelled, page 3');
+  cancelErr.name = 'RenderingCancelledException';
+  assert.equal(isRenderCancelledError(cancelErr), true);
+  assert.equal(isRenderCancelledError({ name: 'AbortException', message: '' }), true);
+  assert.equal(isRenderCancelledError(new Error('Corrupt PDF stream')), false);
 });
 
 test('withTimeout resolves fast promises and rejects slow promises with friendly error', async () => {
@@ -152,6 +182,7 @@ test('computeSafePdfRenderDimensions preserves exact page aspect ratio across po
     const cssRatio = dims.cssWidth / dims.cssHeight;
 
     assert.ok(dims.canvasWidth <= MAX_PDF_CANVAS_WIDTH);
+    assert.ok(dims.renderScale <= MAX_PDF_RENDER_SCALE);
     assert.ok(dims.effectiveDpr <= MAX_PDF_DPR);
     assert.ok(
       Math.abs(canvasRatio - expectedRatio) < 0.01,

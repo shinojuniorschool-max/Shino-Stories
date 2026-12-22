@@ -14,6 +14,7 @@ import {
 import type { StudentSession } from '../types/story';
 import type { StudentLoginResult } from '../services/storageService';
 import { formatDateBR, isValidEmail } from '../utils/accessRules';
+import { formatExpiresAtBR, isStudentPassValid } from '../utils/studentPass';
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -38,6 +39,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     type: 'success' | 'error';
     message: string;
     showPassCta?: boolean;
+    passCtaLabel?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -48,6 +50,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const hasValidSession = isStudentPassValid(studentSession);
+  const sessionExpiresBR = hasValidSession
+    ? formatExpiresAtBR(studentSession?.expiresAt)
+    : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,21 +73,32 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     try {
       const result = await onLoginByEmail(normalized);
       if (result.status === 'ok') {
+        const validUntil = formatExpiresAtBR(result.session.expiresAt);
         setFeedback({
           type: 'success',
           message: `Bem-vindo(a), ${
             result.session.name || result.session.email
-          }! Todas as histórias exclusivas estão liberadas.`,
+          }! Todas as histórias exclusivas estão liberadas${
+            validUntil ? ` (válido até ${validUntil})` : ''
+          }.`,
         });
         window.setTimeout(() => {
           onClose();
         }, 900);
+      } else if (result.status === 'expired') {
+        setFeedback({
+          type: 'error',
+          message: `Seu passe venceu em ${result.expiredDateBR}. Renove pelo Pix para continuar lendo!`,
+          showPassCta: true,
+          passCtaLabel: 'Renovar pelo Passe Pix',
+        });
       } else if (result.status === 'no_pass') {
         setFeedback({
           type: 'error',
           message:
             'Encontramos seu e-mail, mas o Passe Shino Stories ainda não está ativo. Ative o Passe Pix para liberar todas as histórias!',
           showPassCta: true,
+          passCtaLabel: 'Ativar Passe Pix',
         });
       } else if (result.status === 'not_found') {
         setFeedback({
@@ -88,6 +106,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           message:
             'E-mail não encontrado na lista de alunos. Confira se digitou corretamente ou ative o Passe Pix.',
           showPassCta: true,
+          passCtaLabel: 'Ativar Passe Pix',
         });
       } else {
         setFeedback({
@@ -120,12 +139,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <div className="flex items-center gap-3 min-w-0">
               <div
                 className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-                  studentSession
+                  hasValidSession
                     ? 'bg-[#FBD705] text-[#08142B]'
                     : 'bg-[#005EB2]/15 dark:bg-[#1D6FD6]/25 text-[#005EB2] dark:text-[#60A5FA]'
                 }`}
               >
-                {studentSession ? (
+                {hasValidSession ? (
                   <UserCheck className="w-6 h-6" />
                 ) : (
                   <LogIn className="w-5 h-5" />
@@ -136,10 +155,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   id="account-modal-title"
                   className="font-display text-xl font-bold text-[#022359] dark:text-[#F1F5F9] leading-tight"
                 >
-                  {studentSession ? 'Minha Conta' : 'Entrar no Shino Stories'}
+                  {hasValidSession ? 'Minha Conta' : 'Entrar no Shino Stories'}
                 </h2>
                 <p className="text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8] mt-0.5">
-                  {studentSession
+                  {hasValidSession
                     ? 'Sessão de aluno Shino School ativa'
                     : 'Use o e-mail cadastrado para liberar os livros exclusivos'}
                 </p>
@@ -156,7 +175,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             </button>
           </div>
 
-          {studentSession ? (
+          {hasValidSession && studentSession ? (
             <div className="space-y-4">
               <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-4 space-y-2.5">
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FBD705] text-[#08142B] text-xs font-extrabold">
@@ -171,6 +190,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <p className="text-sm font-semibold text-[#022359]/80 dark:text-[#E2E8F0] break-all">
                   {studentSession.email}
                 </p>
+                {sessionExpiresBR && (
+                  <p className="text-xs font-extrabold text-[#15803D] dark:text-[#4ADE80] tabular-nums">
+                    Passe Ativo (válido até {sessionExpiresBR})
+                  </p>
+                )}
                 <p className="text-xs font-semibold text-[#022359]/60 dark:text-[#94A3B8] tabular-nums">
                   Conectado em {formatDateBR(studentSession.loggedInAt)}
                 </p>
@@ -259,7 +283,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       className="w-full min-h-[38px] rounded-xl bg-[#FBD705] text-[#08142B] font-display font-bold text-xs inline-flex items-center justify-center gap-1.5"
                     >
                       <QrCode className="w-3.5 h-3.5" />
-                      Ativar Passe Pix
+                      {feedback.passCtaLabel || 'Ativar Passe Pix'}
                     </button>
                   )}
                 </div>

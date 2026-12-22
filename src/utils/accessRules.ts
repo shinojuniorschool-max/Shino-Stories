@@ -118,16 +118,25 @@ export function createFreeModePass(): PassState {
 }
 
 /**
- * Checks whether the current user has full library access (either via logged-in student with has_pass = true
- * or an active local Pix Pass).
+ * Checks whether the current user has full library access via a real logged-in student
+ * with has_pass = true and expires_at in the future (or null).
+ * Simulated local PassState never unlocks exclusive books.
  */
 export function hasFullLibraryAccess(
-  pass: PassState,
+  _pass: PassState | null | undefined,
   studentSession: StudentSession | null | undefined,
   now: Date = new Date()
 ): boolean {
-  if (studentSession?.hasPass) return true;
-  return isPassCurrentlyActive(pass, now);
+  if (!studentSession || !studentSession.hasPass) return false;
+  if (!studentSession.expiresAt || !studentSession.expiresAt.trim()) {
+    return true;
+  }
+  const raw = studentSession.expiresAt.trim();
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? new Date(`${raw}T23:59:59.999Z`)
+    : new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return true;
+  return parsed.getTime() > now.getTime();
 }
 
 /**
@@ -135,7 +144,7 @@ export function hasFullLibraryAccess(
  */
 export function canReadStory(
   story: Pick<Story, 'accessType'>,
-  pass: PassState,
+  pass: PassState | null | undefined,
   now: Date = new Date(),
   studentSession?: StudentSession | null
 ): boolean {

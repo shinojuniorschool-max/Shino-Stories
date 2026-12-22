@@ -26,6 +26,10 @@ import {
   type SupabaseSettingsRow,
 } from '../utils/passSettings';
 import {
+  formatExpiresAtBR,
+  isStudentPassValid,
+} from '../utils/studentPass';
+import {
   COMICS_BUCKET,
   getSupabaseClient,
   isSupabaseConfigured,
@@ -72,6 +76,7 @@ export interface UpdatePassSettingsInput {
 export type StudentLoginResult =
   | { status: 'ok'; session: StudentSession }
   | { status: 'no_pass'; student: StudentAccess }
+  | { status: 'expired'; student: StudentAccess; expiredDateBR: string }
   | { status: 'not_found' }
   | { status: 'error'; message: string };
 
@@ -93,9 +98,18 @@ const STORY_SELECT_WITH_AUDIO =
 const STORY_SELECT_LEGACY =
   'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at';
 
+const STUDENT_SELECT_WITH_EXPIRES =
+  'id, email, name, has_pass, expires_at, created_at';
+const STUDENT_SELECT_LEGACY = 'id, email, name, has_pass, created_at';
+
 function isMissingAudioColumnError(error: { message?: string } | null): boolean {
   const msg = (error?.message ?? '').toLowerCase();
   return msg.includes('audio_url') && (msg.includes('column') || msg.includes('schema'));
+}
+
+function isMissingExpiresColumnError(error: { message?: string } | null): boolean {
+  const msg = (error?.message ?? '').toLowerCase();
+  return msg.includes('expires_at') && (msg.includes('column') || msg.includes('schema'));
 }
 
 interface CategoryRow {
@@ -109,6 +123,7 @@ interface StudentRow {
   email: string;
   name: string | null;
   has_pass: boolean | null;
+  expires_at?: string | null;
   created_at: string | null;
 }
 
@@ -148,6 +163,7 @@ function mapStudentRow(row: StudentRow): StudentAccess {
     email: row.email,
     name: row.name?.trim() || '',
     hasPass: Boolean(row.has_pass),
+    expiresAt: row.expires_at ?? null,
     createdAt: row.created_at ?? new Date().toISOString(),
   };
 }
@@ -176,9 +192,18 @@ export interface IStorageService {
   addStudent(
     email: string,
     name: string,
-    hasPass: boolean
+    hasPass: boolean,
+    expiresAt?: string | null
   ): Promise<StudentAccess>;
   updateStudentPass(studentId: string, hasPass: boolean): Promise<StudentAccess>;
+  updateStudentExpiresAt(
+    studentId: string,
+    expiresAt: string | null
+  ): Promise<StudentAccess>;
+  renewStudentPass(
+    studentId: string,
+    newExpiresAt: string
+  ): Promise<StudentAccess>;
   deleteStudent(studentId: string): Promise<void>;
   loginStudentByEmail(email: string): Promise<StudentLoginResult>;
   verifyStudentSession(session: StudentSession): Promise<StudentSession | null>;
@@ -615,44 +640,63 @@ export const storageService: IStorageService = {
     const supabase = getSupabaseClient();
     if (!supabase) return [];
 
-    const { data, error } = await supabase
+    const first = await supabase
       .from('students')
-      .select('id, email, name, has_pass, created_at')
+      .select(STUDENT_SELECT_WITH_EXPIRES)
       .order('created_at', { ascending: false });
 
-    if (error) {
-      throw new Error(`Erro ao carregar alunos: ${error.message}`);
+    if (first.error && isMissingExpiresColumnError(first.error)) {
+      const legacy = await supabase
+        .from('students')
+        .select(STUDENT_SELECT_LEGACY)
+        .order('created_at', { ascending: false });
+      if (legacy.error) {
+        throw new Error(`Erro ao carregar alunos: ${legacy.error.message}`);
+      }
+      return ((legacy.data ?? []) as StudentRow[]).map(mapStudentRow);
     }
 
-    return ((data ?? []) as StudentRow[]).map(mapStudentRow);
+    if (first.error) {
+      throw new Error(`Erro ao carregar alunos: ${first.error.message}`);
+    }
+
+    return ((first.data ?? []) as StudentRow[]).map(mapStudentRow);
   },
 
   async addStudent(
     email: string,
     name: string,
-    hasPass: boolean
+    hasPass: boolean,
+    expiresAt: string | null = null
   ): Promise<StudentAccess> {
     const supabase = requireSupabaseClient();
     const normalizedEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
 
-    const { data, error } = await supabase
+    const first = await supabase
       .from('students')
       .insert({
         email: normalizedEmail,
         name: cleanName,
         has_pass: hasPass,
+        expires_at: expiresAt,
       })
-      .select('id, email, name, has_pass, created_at')
+      .select(STUDENT_SELECT_WITH_EXPIRES)
       .single();
 
-    if (error || !data) {
+    if (first.error && isMissingExpiresColumnError(first.error)) {
       throw new Error(
-        `Erro ao cadastrar aluno: ${error?.message ?? 'resposta vazia'}`
+        'A coluna "expires_at" ainda não existe na tabela "students" do Supabase. Adicione a coluna expires_at (timestamptz, nullable) para salvar a validade.'
       );
     }
 
-    return mapStudentRow(data as StudentRow);
+    if (first.error || !first.data) {
+      throw new Error(
+        `Erro ao cadastrar aluno: ${first.error?.message ?? 'resposta vazia'}`
+      );
+    }
+
+    return mapStudentRow(first.data as StudentRow);
   },
 
   async updateStudentPass(
@@ -660,16 +704,79 @@ export const storageService: IStorageService = {
     hasPass: boolean
   ): Promise<StudentAccess> {
     const supabase = requireSupabaseClient();
-    const { data, error } = await supabase
+    const first = await supabase
       .from('students')
       .update({ has_pass: hasPass })
       .eq('id', studentId)
-      .select('id, email, name, has_pass, created_at')
+      .select(STUDENT_SELECT_WITH_EXPIRES)
+      .single();
+
+    if (first.error && isMissingExpiresColumnError(first.error)) {
+      const legacy = await supabase
+        .from('students')
+        .update({ has_pass: hasPass })
+        .eq('id', studentId)
+        .select(STUDENT_SELECT_LEGACY)
+        .single();
+      if (legacy.error || !legacy.data) {
+        throw new Error(
+          `Erro ao atualizar passe do aluno: ${
+            legacy.error?.message ?? 'registro não encontrado'
+          }`
+        );
+      }
+      return mapStudentRow(legacy.data as StudentRow);
+    }
+
+    if (first.error || !first.data) {
+      throw new Error(
+        `Erro ao atualizar passe do aluno: ${
+          first.error?.message ?? 'registro não encontrado'
+        }`
+      );
+    }
+
+    return mapStudentRow(first.data as StudentRow);
+  },
+
+  async updateStudentExpiresAt(
+    studentId: string,
+    expiresAt: string | null
+  ): Promise<StudentAccess> {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from('students')
+      .update({ expires_at: expiresAt })
+      .eq('id', studentId)
+      .select(STUDENT_SELECT_WITH_EXPIRES)
       .single();
 
     if (error || !data) {
       throw new Error(
-        `Erro ao atualizar passe do aluno: ${
+        `Erro ao atualizar validade do aluno: ${
+          error?.message ?? 'registro não encontrado'
+        }`
+      );
+    }
+
+    return mapStudentRow(data as StudentRow);
+  },
+
+  async renewStudentPass(
+    studentId: string,
+    newExpiresAt: string
+  ): Promise<StudentAccess> {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from('students')
+      .update({ has_pass: true, expires_at: newExpiresAt })
+      .eq('id', studentId)
+      .select(STUDENT_SELECT_WITH_EXPIRES)
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Erro ao renovar passe do aluno: ${
           error?.message ?? 'registro não encontrado'
         }`
       );
@@ -708,27 +815,46 @@ export const storageService: IStorageService = {
       };
     }
 
-    const { data, error } = await supabase
+    let queryRes = await supabase
       .from('students')
-      .select('id, email, name, has_pass, created_at')
+      .select(STUDENT_SELECT_WITH_EXPIRES)
       .ilike('email', escapeLikePattern(normalizedEmail))
       .limit(1)
       .maybeSingle();
 
-    if (error) {
+    if (queryRes.error && isMissingExpiresColumnError(queryRes.error)) {
+      queryRes = await supabase
+        .from('students')
+        .select(STUDENT_SELECT_LEGACY)
+        .ilike('email', escapeLikePattern(normalizedEmail))
+        .limit(1)
+        .maybeSingle();
+    }
+
+    if (queryRes.error) {
       return {
         status: 'error',
-        message: `Não foi possível verificar seu e-mail agora: ${error.message}`,
+        message: `Não foi possível verificar seu e-mail agora: ${queryRes.error.message}`,
       };
     }
 
-    if (!data) {
+    if (!queryRes.data) {
       return { status: 'not_found' };
     }
 
-    const student = mapStudentRow(data as StudentRow);
+    const student = mapStudentRow(queryRes.data as StudentRow);
     if (!student.hasPass) {
+      this.clearStudentSession();
       return { status: 'no_pass', student };
+    }
+
+    if (!isStudentPassValid(student)) {
+      this.clearStudentSession();
+      return {
+        status: 'expired',
+        student,
+        expiredDateBR: formatExpiresAtBR(student.expiresAt),
+      };
     }
 
     const session: StudentSession = {
@@ -736,6 +862,7 @@ export const storageService: IStorageService = {
       email: student.email,
       name: student.name,
       hasPass: true,
+      expiresAt: student.expiresAt,
       loggedInAt: new Date().toISOString(),
     };
     this.saveStudentSession(session);
@@ -746,24 +873,41 @@ export const storageService: IStorageService = {
     session: StudentSession
   ): Promise<StudentSession | null> {
     const supabase = getSupabaseClient();
-    if (!supabase) return session;
+    if (!supabase) {
+      if (!isStudentPassValid(session)) {
+        this.clearStudentSession();
+        return null;
+      }
+      return session;
+    }
 
     try {
-      const { data, error } = await supabase
+      let queryRes = await supabase
         .from('students')
-        .select('id, email, name, has_pass, created_at')
+        .select(STUDENT_SELECT_WITH_EXPIRES)
         .ilike('email', escapeLikePattern(session.email.trim().toLowerCase()))
         .limit(1)
         .maybeSingle();
 
-      if (error) return session;
-      if (!data) {
+      if (queryRes.error && isMissingExpiresColumnError(queryRes.error)) {
+        queryRes = await supabase
+          .from('students')
+          .select(STUDENT_SELECT_LEGACY)
+          .ilike('email', escapeLikePattern(session.email.trim().toLowerCase()))
+          .limit(1)
+          .maybeSingle();
+      }
+
+      if (queryRes.error) {
+        return isStudentPassValid(session) ? session : null;
+      }
+      if (!queryRes.data) {
         this.clearStudentSession();
         return null;
       }
 
-      const student = mapStudentRow(data as StudentRow);
-      if (!student.hasPass) {
+      const student = mapStudentRow(queryRes.data as StudentRow);
+      if (!isStudentPassValid(student)) {
         this.clearStudentSession();
         return null;
       }
@@ -773,12 +917,13 @@ export const storageService: IStorageService = {
         email: student.email,
         name: student.name,
         hasPass: true,
+        expiresAt: student.expiresAt,
         loggedInAt: session.loggedInAt,
       };
       this.saveStudentSession(refreshed);
       return refreshed;
     } catch {
-      return session;
+      return isStudentPassValid(session) ? session : null;
     }
   },
 
@@ -789,13 +934,19 @@ export const storageService: IStorageService = {
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<StudentSession>;
       if (!parsed?.email || !parsed?.hasPass) return null;
-      return {
+      const session: StudentSession = {
         id: String(parsed.id ?? ''),
         email: String(parsed.email),
         name: String(parsed.name ?? ''),
         hasPass: Boolean(parsed.hasPass),
+        expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : null,
         loggedInAt: String(parsed.loggedInAt ?? new Date().toISOString()),
       };
+      if (!isStudentPassValid(session)) {
+        this.clearStudentSession();
+        return null;
+      }
+      return session;
     } catch {
       return null;
     }

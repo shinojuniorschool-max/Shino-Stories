@@ -383,15 +383,96 @@ export async function openPdfDocumentFromUrl(
 }
 
 /**
+ * Renders a single PDF page sharply into an offscreen HTMLCanvasElement
+ * (capped at 1200px width, 1.8x scale, 1.75 DPR), exports a lightweight JPEG (0.85)
+ * data URL for instant 0ms in-memory caching, and immediately frees canvas memory.
+ */
+export interface RenderedPdfPageImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export async function renderPdfPageToImageUrl(
+  pdf: PDFDocumentProxy,
+  pageNumber: number,
+  maxWidth: number,
+  maxHeight: number,
+  options?: {
+    onTaskCreated?: (task: RenderTask) => void;
+    jpegQuality?: number;
+  }
+): Promise<RenderedPdfPageImage> {
+  const page = await pdf.getPage(pageNumber);
+  const baseViewport = page.getViewport({ scale: 1 });
+
+  const dims = computeSafePdfRenderDimensions({
+    baseWidth: baseViewport.width,
+    baseHeight: baseViewport.height,
+    maxWidth,
+    maxHeight,
+    devicePixelRatio:
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    userAgent:
+      typeof navigator !== 'undefined' ? navigator.userAgent || '' : '',
+    maxTouchPoints:
+      typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0,
+  });
+
+  const renderViewport = page.getViewport({ scale: dims.renderScale });
+  const width = Math.max(1, Math.round(renderViewport.width));
+  const height = Math.max(1, Math.round(renderViewport.height));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    canvas.width = 0;
+    canvas.height = 0;
+    throw new Error('Canvas indisponível para renderizar o gibi.');
+  }
+
+  // Paint crisp white page background before JPEG export (JPEG has no alpha channel)
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  const renderTask = page.render({
+    canvasContext: ctx,
+    viewport: renderViewport,
+    canvas,
+  });
+
+  // Expose RenderTask BEFORE awaiting so fast page flips can cancel it mid-render
+  options?.onTaskCreated?.(renderTask);
+
+  try {
+    await renderTask.promise;
+    const dataUrl = canvas.toDataURL(
+      'image/jpeg',
+      options?.jpegQuality ?? 0.85
+    );
+    return { dataUrl, width, height };
+  } finally {
+    // Release offscreen canvas backing buffer immediately to prevent mobile/iPad RAM accumulation
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/**
  * Renders a single PDF page sharply into the provided HTMLCanvasElement,
- * capping render scale on mobile/iPad/Safari (max 1.25–1.45x) to keep memory safe.
+ * capping render width (1200px), scale (1.8x), and DPR (1.75) for speed & safety.
  */
 export async function renderPdfPageToCanvas(
   pdf: PDFDocumentProxy,
   pageNumber: number,
   canvas: HTMLCanvasElement,
   maxWidth: number,
-  maxHeight: number
+  maxHeight: number,
+  onTaskCreated?: (task: RenderTask) => void
 ): Promise<RenderTask> {
   const page = await pdf.getPage(pageNumber);
   const baseViewport = page.getViewport({ scale: 1 });
@@ -429,6 +510,8 @@ export async function renderPdfPageToCanvas(
     viewport: renderViewport,
     canvas,
   });
+
+  onTaskCreated?.(renderTask);
 
   await renderTask.promise;
   return renderTask;

@@ -44,6 +44,7 @@ export interface StudentAccess {
   email: string;
   name: string;
   hasPass: boolean;
+  expiresAt: string | null;
   createdAt: string;
 }
 
@@ -52,6 +53,7 @@ export interface StudentSession {
   email: string;
   name: string;
   hasPass: boolean;
+  expiresAt: string | null;
   loggedInAt: string;
 }
 

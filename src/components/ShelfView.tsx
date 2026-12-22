@@ -19,11 +19,10 @@ import type {
 import {
   canReadStory,
   filterStoriesByCategory,
-  formatDateBR,
   hasFullLibraryAccess,
-  isPassCurrentlyActive,
   selectFeaturedStory,
 } from '../utils/accessRules';
+import { formatExpiresAtBR, isStudentPassValid } from '../utils/studentPass';
 import { StoryCoverArt } from './StoryCoverArt';
 
 interface ShelfViewProps {
@@ -53,8 +52,11 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
   onOpenPassTab,
   onOpenLogin,
 }) => {
-  const passActive = isPassCurrentlyActive(passState);
+  const validStudentPass = isStudentPassValid(studentSession);
   const fullAccess = hasFullLibraryAccess(passState, studentSession);
+  const validUntilBR = validStudentPass
+    ? formatExpiresAtBR(studentSession?.expiresAt)
+    : null;
   const categoryFilters: CategoryFilter[] = [
     'Todas',
     ...categories.map((cat) => cat.name),
@@ -64,7 +66,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
 
   return (
     <div className="w-full max-w-full min-w-0 box-border space-y-5 pb-8">
-      {/* Status Bar: Modo Gratuito, Conta do Aluno ou Passe Ativo • 6 Meses */}
+      {/* Status Bar: Modo Gratuito ou Passe Ativo do Aluno */}
       <section
         aria-label="Status do acesso"
         className={`w-full max-w-full box-border rounded-2xl px-3.5 sm:px-4 py-3 border flex flex-wrap items-center justify-between gap-3 transition-colors ${
@@ -89,17 +91,15 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
           </div>
           <div className="min-w-0">
             <p className="font-display font-bold text-sm sm:text-base text-[#022359] dark:text-[#F1F5F9] leading-tight">
-              {studentSession?.hasPass
+              {validStudentPass && studentSession
                 ? `Passe Ativo • ${studentSession.name || 'Aluno Shino School'}`
-                : passActive
-                ? 'Passe Ativo • 6 Meses'
                 : 'Modo Gratuito'}
             </p>
             <p className="text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8] mt-0.5 tabular-nums truncate">
-              {studentSession?.hasPass
-                ? `${studentSession.email} • Todas as histórias liberadas`
-                : passActive
-                ? `Válido até ${formatDateBR(passState.expiresAt)} • Todas as histórias liberadas`
+              {validStudentPass && studentSession
+                ? validUntilBR
+                  ? `Válido até ${validUntilBR} • Todas as histórias liberadas`
+                  : `${studentSession.email} • Todas as histórias liberadas`
                 : 'Histórias grátis liberadas • Entre com seu e-mail ou ative o Passe'}
             </p>
           </div>

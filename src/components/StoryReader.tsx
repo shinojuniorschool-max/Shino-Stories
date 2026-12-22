@@ -26,7 +26,7 @@ import {
   extractPdfPageText,
   openPdfDocumentFromUrl,
   PDF_LOAD_TIMEOUT_MS,
-  renderPdfPageToCanvas,
+  renderPdfPageToImageUrl,
 } from '../services/pdfService';
 import { clampPageNumber, isSafeMediaUrl } from '../utils/accessRules';
 import {
@@ -47,7 +47,12 @@ import {
   formatAudioTime,
   isValidAudioUrl,
 } from '../utils/audioHelpers';
-import { detectHorizontalSwipe } from '../utils/pdfRenderConfig';
+import {
+  detectHorizontalSwipe,
+  getAdjacentPagesToPreload,
+  isRenderCancelledError,
+  PDF_PAGE_JPEG_QUALITY,
+} from '../utils/pdfRenderConfig';
 
 interface StoryReaderProps {
   story: Story;
@@ -67,10 +72,13 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFullscreenControls, setShowFullscreenControls] = useState(false);
 
-  // PDF state
+  // PDF state & instant cached page image state
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [loadingPdf, setLoadingPdf] = useState(true);
   const [renderingPage, setRenderingPage] = useState(false);
+  const [currentPageImageUrl, setCurrentPageImageUrl] = useState<string | null>(
+    null
+  );
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [reloadAttempt, setReloadAttempt] = useState(0);
 
@@ -98,9 +106,17 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     loadPageTurnSoundPreference()
   );
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const renderTaskRef = useRef<RenderTask | null>(null);
+
+  // Single-download PDFDocumentProxy cache per storyId (never re-fetches on page turns)
+  const pdfDocCacheRef = useRef<Map<string, PDFDocumentProxy>>(new Map());
+  // In-memory rendered page cache (pageNumber -> JPEG 0.85 dataURL) for 0ms instant page flips
+  const pageImageCacheRef = useRef<Map<number, string>>(new Map());
+  // Active foreground & background RenderTasks so fast flips cancel stale work immediately
+  const activeRenderTaskRef = useRef<RenderTask | null>(null);
+  const preloadRenderTaskRef = useRef<RenderTask | null>(null);
+  const renderRunIdRef = useRef(0);
+  const preloadTimerRef = useRef<number | null>(null);
 
   // Track active narration run to ignore stale async callbacks on page flip/close
   const speechRunIdRef = useRef(0);
@@ -445,14 +461,65 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     onClose();
   }, [onClose, stopSpeech, stopMp3Audio]);
 
-  // Load PDF from Supabase Storage public URL with 20s timeout & Safari/WebKit safe fallback
+  const cancelAllRenderTasks = useCallback(() => {
+    if (preloadTimerRef.current !== null) {
+      window.clearTimeout(preloadTimerRef.current);
+      preloadTimerRef.current = null;
+    }
+    if (activeRenderTaskRef.current) {
+      try {
+        activeRenderTaskRef.current.cancel();
+      } catch {
+        // Ignore cancel error on completed task
+      }
+      activeRenderTaskRef.current = null;
+    }
+    if (preloadRenderTaskRef.current) {
+      try {
+        preloadRenderTaskRef.current.cancel();
+      } catch {
+        // Ignore cancel error on completed task
+      }
+      preloadRenderTaskRef.current = null;
+    }
+  }, []);
+
+  // Compute stable render bounding box so normal & fullscreen share the exact same 0ms cached pages
+  const getStableRenderBounds = useCallback(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const stageW = stageRef.current?.clientWidth || vw;
+    const stageH = stageRef.current?.clientHeight || vh;
+    return {
+      maxWidth: Math.max(240, Math.min(1200, Math.max(stageW, vw - 16))),
+      maxHeight: Math.max(240, Math.max(stageH, vh - 32)),
+    };
+  }, []);
+
+  // Download PDF ONCE per storyId (fetch -> ArrayBuffer -> getDocument({ data })) and cache pdfDoc in useRef
   useEffect(() => {
     let cancelled = false;
-    let openedDoc: PDFDocumentProxy | null = null;
+    const cacheKey = `${story.id}::${story.pdfUrl}`;
+
+    cancelAllRenderTasks();
+    pageImageCacheRef.current.clear();
+    setCurrentPageImageUrl(null);
+    setCurrentPage(1);
 
     async function load() {
       setLoadingPdf(true);
       setPdfError(null);
+
+      // Reuse already-opened PDFDocumentProxy for this storyId unless user explicitly clicked Retry
+      const cachedDoc =
+        reloadAttempt === 0 ? pdfDocCacheRef.current.get(cacheKey) : undefined;
+      if (cachedDoc) {
+        setPdfDoc(cachedDoc);
+        setTotalPages(cachedDoc.numPages);
+        setLoadingPdf(false);
+        return;
+      }
+
       setPdfDoc(null);
       try {
         if (!isSafeMediaUrl(story.pdfUrl)) {
@@ -460,7 +527,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             'Link do arquivo PDF não encontrado para esta história.'
           );
         }
-        openedDoc = await openPdfDocumentFromUrl(
+        const openedDoc = await openPdfDocumentFromUrl(
           story.pdfUrl,
           PDF_LOAD_TIMEOUT_MS
         );
@@ -468,6 +535,12 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
           await closePdfDocument(openedDoc);
           return;
         }
+        // Close any previous doc stored under the same key on retry
+        const previousDoc = pdfDocCacheRef.current.get(cacheKey);
+        if (previousDoc && previousDoc !== openedDoc) {
+          closePdfDocument(previousDoc).catch(() => undefined);
+        }
+        pdfDocCacheRef.current.set(cacheKey, openedDoc);
         setPdfDoc(openedDoc);
         setTotalPages(openedDoc.numPages);
       } catch (err) {
@@ -489,104 +562,146 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
 
     return () => {
       cancelled = true;
-      if (renderTaskRef.current) {
-        try {
-          renderTaskRef.current.cancel();
-        } catch {
-          // Ignore cancel error
-        }
-      }
-      if (openedDoc) {
-        closePdfDocument(openedDoc).catch(() => undefined);
-      }
+      cancelAllRenderTasks();
     };
-  }, [story.id, story.pdfUrl, reloadAttempt]);
+  }, [story.id, story.pdfUrl, reloadAttempt, cancelAllRenderTasks]);
 
-  // Render active PDF page onto high-DPI canvas whenever page, viewport, or fullscreen changes
-  const renderCurrentPdfPage = useCallback(async () => {
-    if (!pdfDoc || !canvasRef.current || !stageRef.current) {
+  // Clean up all cached PDFDocumentProxy instances & rendered page images on reader close/unmount
+  useEffect(() => {
+    const docCache = pdfDocCacheRef.current;
+    const imgCache = pageImageCacheRef.current;
+    const textCache = pageTextCacheRef.current;
+    return () => {
+      renderRunIdRef.current += 1;
+      cancelAllRenderTasks();
+      imgCache.clear();
+      textCache.clear();
+      docCache.forEach((doc) => {
+        closePdfDocument(doc).catch(() => undefined);
+      });
+      docCache.clear();
+    };
+  }, [cancelAllRenderTasks]);
+
+  // Render current page (0ms instant when cached) and automatically pre-render next & previous pages in background
+  useEffect(() => {
+    if (!pdfDoc) return;
+
+    const runId = ++renderRunIdRef.current;
+    cancelAllRenderTasks();
+
+    const scheduleAdjacentPreload = () => {
+      const pagesToPreload = getAdjacentPagesToPreload(
+        currentPage,
+        totalPages,
+        pageImageCacheRef.current
+      );
+      if (pagesToPreload.length === 0) return;
+
+      preloadTimerRef.current = window.setTimeout(async () => {
+        preloadTimerRef.current = null;
+        for (const pageNum of pagesToPreload) {
+          if (runId !== renderRunIdRef.current) return;
+          if (pageImageCacheRef.current.has(pageNum)) continue;
+
+          try {
+            const { maxWidth, maxHeight } = getStableRenderBounds();
+            const rendered = await renderPdfPageToImageUrl(
+              pdfDoc,
+              pageNum,
+              maxWidth,
+              maxHeight,
+              {
+                jpegQuality: PDF_PAGE_JPEG_QUALITY,
+                onTaskCreated: (task) => {
+                  if (runId !== renderRunIdRef.current) {
+                    try {
+                      task.cancel();
+                    } catch {
+                      // Ignore stale cancel
+                    }
+                    return;
+                  }
+                  preloadRenderTaskRef.current = task;
+                },
+              }
+            );
+            preloadRenderTaskRef.current = null;
+            if (runId !== renderRunIdRef.current) return;
+            pageImageCacheRef.current.set(pageNum, rendered.dataUrl);
+          } catch (err) {
+            preloadRenderTaskRef.current = null;
+            if (isRenderCancelledError(err)) {
+              return;
+            }
+            // Background preload failures stay silent so reading is never disrupted
+          }
+        }
+      }, 35);
+    };
+
+    // Fast path: 0ms instant hit from in-memory page cache
+    const cachedImage = pageImageCacheRef.current.get(currentPage);
+    if (cachedImage) {
+      setCurrentPageImageUrl(cachedImage);
+      setRenderingPage(false);
+      scheduleAdjacentPreload();
       return;
     }
 
-    if (renderTaskRef.current) {
-      try {
-        renderTaskRef.current.cancel();
-      } catch {
-        // Ignore previous cancel
-      }
-    }
-
+    // Cache miss: render current page immediately, store in cache, then preload neighbors
     setRenderingPage(true);
-    try {
-      const stageEl = stageRef.current;
-      const computed = window.getComputedStyle(stageEl);
-      const padX =
-        (parseFloat(computed.paddingLeft) || 0) +
-        (parseFloat(computed.paddingRight) || 0);
-      const padY =
-        (parseFloat(computed.paddingTop) || 0) +
-        (parseFloat(computed.paddingBottom) || 0);
-      const maxWidth = Math.max(120, stageEl.clientWidth - padX);
-      const maxHeight = Math.max(120, stageEl.clientHeight - padY);
-      const task = await renderPdfPageToCanvas(
-        pdfDoc,
-        currentPage,
-        canvasRef.current,
-        maxWidth,
-        maxHeight
-      );
-      renderTaskRef.current = task;
-    } catch (err) {
-      // Ignore expected RenderingCancelledException during fast page flips
-      if (
-        err instanceof Error &&
-        err.name !== 'RenderingCancelledException' &&
-        !err.message.toLowerCase().includes('cancel')
-      ) {
+
+    (async () => {
+      try {
+        const { maxWidth, maxHeight } = getStableRenderBounds();
+        const rendered = await renderPdfPageToImageUrl(
+          pdfDoc,
+          currentPage,
+          maxWidth,
+          maxHeight,
+          {
+            jpegQuality: PDF_PAGE_JPEG_QUALITY,
+            onTaskCreated: (task) => {
+              if (runId !== renderRunIdRef.current) {
+                try {
+                  task.cancel();
+                } catch {
+                  // Ignore stale cancel
+                }
+                return;
+              }
+              activeRenderTaskRef.current = task;
+            },
+          }
+        );
+        activeRenderTaskRef.current = null;
+        if (runId !== renderRunIdRef.current) return;
+
+        pageImageCacheRef.current.set(currentPage, rendered.dataUrl);
+        setCurrentPageImageUrl(rendered.dataUrl);
+        setRenderingPage(false);
+        scheduleAdjacentPreload();
+      } catch (err) {
+        activeRenderTaskRef.current = null;
+        if (runId !== renderRunIdRef.current || isRenderCancelledError(err)) {
+          return;
+        }
+        setRenderingPage(false);
         setPdfError('Erro ao renderizar esta página do PDF.');
       }
-    } finally {
-      setRenderingPage(false);
-    }
-  }, [pdfDoc, currentPage, isFullscreen]);
-
-  useEffect(() => {
-    renderCurrentPdfPage();
-  }, [renderCurrentPdfPage]);
-
-  useEffect(() => {
-    let resizeTimer: number | null = null;
-    const scheduleRender = () => {
-      if (resizeTimer !== null) {
-        window.clearTimeout(resizeTimer);
-      }
-      resizeTimer = window.setTimeout(() => {
-        renderCurrentPdfPage();
-      }, 90);
-    };
-
-    window.addEventListener('resize', scheduleRender);
-    window.addEventListener('orientationchange', scheduleRender);
-
-    let observer: ResizeObserver | null = null;
-    try {
-      if (typeof ResizeObserver !== 'undefined' && stageRef.current) {
-        observer = new ResizeObserver(scheduleRender);
-        observer.observe(stageRef.current);
-      }
-    } catch {
-      observer = null;
-    }
+    })();
 
     return () => {
-      if (resizeTimer !== null) {
-        window.clearTimeout(resizeTimer);
-      }
-      window.removeEventListener('resize', scheduleRender);
-      window.removeEventListener('orientationchange', scheduleRender);
-      observer?.disconnect();
+      cancelAllRenderTasks();
     };
-  }, [renderCurrentPdfPage]);
+  }, [
+    pdfDoc,
+    currentPage,
+    totalPages,
+    cancelAllRenderTasks,
+    getStableRenderBounds,
+  ]);
 
   const togglePageTurnSound = useCallback(() => {
     setPageTurnSoundEnabled((prev) => {
@@ -1024,15 +1139,18 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
               data-testid="reader-canvas-container"
               className="relative w-full h-full min-h-0 flex items-center justify-center overflow-hidden"
             >
-              <canvas
-                ref={canvasRef}
-                width={0}
-                height={0}
-                data-testid="pdf-page-canvas"
-                onContextMenu={(e) => e.preventDefault()}
-                className="pdf-page-canvas rounded-2xl shadow-2xl ring-1 ring-[#C4DCF2] dark:ring-white/10 bg-white"
-              />
-              {renderingPage && (
+              {currentPageImageUrl && (
+                <img
+                  src={currentPageImageUrl}
+                  alt={`Página ${currentPage} de ${totalPages} — ${story.title}`}
+                  data-testid="pdf-page-canvas"
+                  draggable={false}
+                  decoding="async"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="pdf-page-canvas rounded-2xl shadow-2xl ring-1 ring-[#C4DCF2] dark:ring-white/10 bg-white"
+                />
+              )}
+              {(renderingPage || !currentPageImageUrl) && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="rounded-full bg-[#08142B]/55 p-3 backdrop-blur-xs">
                     <Loader2 className="w-7 h-7 animate-spin text-[#FBD705]" />

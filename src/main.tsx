@@ -2,8 +2,11 @@
 import './polyfills';
 import { createRoot } from 'react-dom/client';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { installDeployRecoveryListeners } from './utils/chunkRecovery';
 import App from './App.tsx';
 import './index.css';
+
+installDeployRecoveryListeners();
 
 const rootElement = document.getElementById('root');
 
