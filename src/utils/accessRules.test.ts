@@ -23,6 +23,7 @@ import {
   normalizeCategoryName,
   renameCategoryOnStories,
   resolveConfiguredAdminPin,
+  selectFeaturedStory,
   slugifyFilename,
   validateAdminPin,
   validateCategoryName,
@@ -109,9 +110,52 @@ test('filterStoriesByCategory, countStoriesByCategory, and dynamic category help
     },
   ];
 
-  assert.equal(filterStoriesByCategory(mockStories, 'Todas').length, 2);
+  const allFiltered = filterStoriesByCategory(mockStories, 'Todas');
+  assert.deepEqual(
+    allFiltered.map((s) => s.title),
+    ['Aventura no Parque', 'English Time!']
+  );
   assert.equal(filterStoriesByCategory(mockStories, 'Inglês').length, 1);
   assert.equal(filterStoriesByCategory(mockStories, 'Matemática').length, 0);
+
+  // Ascending shelf keeps oldest first, while featured hero picks newest free (or newest overall)
+  const ascendingShelf: Story[] = [
+    ...mockStories,
+    {
+      id: '3',
+      title: 'As Cores (Grátis Mais Recente)',
+      category: 'Inglês',
+      ageRange: '5-7 anos',
+      isFree: true,
+      accessType: 'gratis',
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/c.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/c.jpg',
+      pageCount: 8,
+      createdAt: '2026-01-03T00:00:00Z',
+    },
+    {
+      id: '4',
+      title: 'NUMEROS ATÉ 10',
+      category: 'Inglês',
+      ageRange: '5-7 anos',
+      isFree: false,
+      accessType: 'exclusivo',
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/d.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/d.jpg',
+      pageCount: 10,
+      createdAt: '2026-01-04T00:00:00Z',
+    },
+  ];
+  assert.deepEqual(
+    filterStoriesByCategory(ascendingShelf, 'Inglês').map((s) => s.id),
+    ['2', '3', '4']
+  );
+  assert.equal(selectFeaturedStory(ascendingShelf)?.id, '3');
+  assert.equal(
+    selectFeaturedStory(ascendingShelf.filter((s) => !s.isFree))?.id,
+    '4'
+  );
+  assert.equal(selectFeaturedStory([]), null);
 
   const counts = countStoriesByCategory(mockStories, [
     'Gibis da Luísa',

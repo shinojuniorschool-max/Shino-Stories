@@ -145,6 +145,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editAudioFile, setEditAudioFile] = useState<File | null>(null);
   const [editRemoveAudio, setEditRemoveAudio] = useState(false);
   const [savingStoryEdit, setSavingStoryEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [storyListNotice, setStoryListNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const editAudioInputRef = useRef<HTMLInputElement | null>(null);
 
   // Dynamic Categories Management State
@@ -381,6 +386,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const startEditingStory = (story: Story) => {
     setUploadFeedback(null);
+    setStoryListNotice(null);
+    setEditError(null);
     setConfirmDeleteStoryId(null);
     setEditingStoryId(story.id);
     setEditTitle(story.title);
@@ -398,6 +405,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditingStoryId(null);
     setEditAudioFile(null);
     setEditRemoveAudio(false);
+    setEditError(null);
     if (editAudioInputRef.current) {
       editAudioInputRef.current.value = '';
     }
@@ -407,7 +415,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0] ?? null;
-    setUploadFeedback(null);
+    setEditError(null);
     if (!file) {
       setEditAudioFile(null);
       return;
@@ -418,10 +426,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       if (editAudioInputRef.current) {
         editAudioInputRef.current.value = '';
       }
-      setUploadFeedback({
-        type: 'error',
-        message: validationErr,
-      });
+      setEditError(validationErr);
       return;
     }
     setEditAudioFile(file);
@@ -429,14 +434,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const handleSaveStoryEdit = async (story: Story) => {
-    setUploadFeedback(null);
+    setEditError(null);
+    setStoryListNotice(null);
+
     if (!editTitle.trim()) {
-      setUploadFeedback({
-        type: 'error',
-        message: 'O título da história não pode ficar vazio.',
-      });
+      setEditError('O título da história não pode ficar vazio.');
       return;
     }
+
     setSavingStoryEdit(true);
     setBusyStoryId(story.id);
     try {
@@ -448,19 +453,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
         audioFile: editAudioFile,
         removeAudio: editRemoveAudio,
       });
+      // Automatically close the edit panel and display green confirmation in the list
       cancelEditingStory();
-      setUploadFeedback({
+      setStoryListNotice({
         type: 'success',
-        message: `História "${editTitle.trim()}" atualizada com sucesso no Supabase!`,
+        message: 'História atualizada com sucesso!',
       });
     } catch (err) {
-      setUploadFeedback({
-        type: 'error',
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Não foi possível salvar as alterações da história.',
-      });
+      const exactMessage =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : typeof err === 'string' && err.trim()
+          ? err
+          : 'Erro inesperado ao salvar as alterações no Supabase.';
+      setEditError(exactMessage);
     } finally {
       setSavingStoryEdit(false);
       setBusyStoryId(null);
@@ -468,12 +474,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const handleToggleStoryAccessClick = async (storyId: string) => {
-    setUploadFeedback(null);
+    setStoryListNotice(null);
     setBusyStoryId(storyId);
     try {
       await onToggleStoryAccess(storyId);
     } catch (err) {
-      setUploadFeedback({
+      setStoryListNotice({
         type: 'error',
         message:
           err instanceof Error
@@ -486,17 +492,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   const handleDeleteStoryConfirm = async (story: Story) => {
-    setUploadFeedback(null);
+    setStoryListNotice(null);
     setBusyStoryId(story.id);
     try {
       await onDeleteStory(story);
       setConfirmDeleteStoryId(null);
-      setUploadFeedback({
+      if (editingStoryId === story.id) {
+        cancelEditingStory();
+      }
+      setStoryListNotice({
         type: 'success',
         message: `História "${story.title}" removida do banco e do Storage.`,
       });
     } catch (err) {
-      setUploadFeedback({
+      setStoryListNotice({
         type: 'error',
         message:
           err instanceof Error
@@ -1159,6 +1168,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </span>
             </div>
 
+            {storyListNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="story-list-notice"
+                className={`rounded-xl p-3 text-xs font-bold flex items-start justify-between gap-2 border ${
+                  storyListNotice.type === 'success'
+                    ? 'bg-[#16A34A]/15 border-[#16A34A]/35 text-[#15803D] dark:text-[#4ADE80]'
+                    : 'bg-[#FC2E5E]/15 border-[#FC2E5E]/35 text-[#C50606] dark:text-[#FC2E5E]'
+                }`}
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  {storyListNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="break-words">{storyListNotice.message}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStoryListNotice(null)}
+                  aria-label="Fechar notificação"
+                  className="p-0.5 rounded hover:opacity-75 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {stories.length === 0 ? (
               <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
                 Nenhuma história publicada no Supabase ainda. Envie o primeiro
@@ -1186,11 +1225,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               </p>
                               {story.audioUrl && (
                                 <span
-                                  title="Esta história possui narração em MP3"
-                                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#1D6FD6]/15 dark:bg-[#1D6FD6]/25 text-[#005EB2] dark:text-[#93C5FD] text-[10px] font-extrabold uppercase"
+                                  data-testid="story-audio-badge"
+                                  title="Esta história já possui narração em MP3 salva"
+                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1D6FD6]/15 dark:bg-[#1D6FD6]/25 border border-[#1D6FD6]/25 text-[#005EB2] dark:text-[#93C5FD] text-[10px] font-extrabold whitespace-nowrap"
                                 >
-                                  <Headphones className="w-3 h-3" />
-                                  MP3
+                                  🎵 Áudio
                                 </span>
                               )}
                             </div>
@@ -1434,18 +1473,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             )}
                           </div>
 
+                          {editError && (
+                            <div
+                              role="alert"
+                              data-testid="edit-story-error"
+                              className="rounded-xl p-3 text-xs font-bold flex items-start gap-2 bg-[#FC2E5E]/15 border border-[#FC2E5E]/40 text-[#C50606] dark:text-[#FC2E5E]"
+                            >
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span className="break-words">{editError}</span>
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-end gap-2 pt-1">
                             <button
                               type="button"
                               disabled={savingStoryEdit}
                               onClick={cancelEditingStory}
-                              className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] text-xs font-bold text-[#022359] dark:text-[#E2E8F0]"
+                              className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] text-xs font-bold text-[#022359] dark:text-[#E2E8F0] disabled:opacity-60"
                             >
                               Cancelar
                             </button>
                             <button
                               type="button"
                               disabled={savingStoryEdit}
+                              data-testid="save-story-edit-button"
                               onClick={() => handleSaveStoryEdit(story)}
                               className="min-h-[40px] px-4 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] disabled:opacity-60 text-[#08142B] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5"
                             >

@@ -191,13 +191,13 @@ export const storageService: IStorageService = {
     const first = await supabase
       .from('stories')
       .select(STORY_SELECT_WITH_AUDIO)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: true });
 
     if (first.error && isMissingAudioColumnError(first.error)) {
       const fallback = await supabase
         .from('stories')
         .select(STORY_SELECT_LEGACY)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: true });
       if (fallback.error) {
         throw new Error(`Erro ao carregar histórias: ${fallback.error.message}`);
       }

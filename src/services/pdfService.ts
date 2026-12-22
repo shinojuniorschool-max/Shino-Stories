@@ -1,7 +1,14 @@
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { cleanExtractedPdfText } from '../utils/speechHelpers';
+import {
+  computeSafePdfRenderDimensions,
+  PDF_LOAD_TIMEOUT_MS,
+  PDF_WORKER_FALLBACK_TIMEOUT_MS,
+  withTimeout,
+} from '../utils/pdfRenderConfig';
 
 export type { PDFDocumentProxy, RenderTask };
+export { PDF_LOAD_TIMEOUT_MS };
 
 type PdfJsModule = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 
@@ -125,7 +132,7 @@ async function loadPdfJs(): Promise<PdfJsModule> {
 
 /**
  * Opens a PDF document from Uint8Array data, automatically retrying with the
- * main-thread legacy worker fallback if an external Web Worker fails on Safari/WebKit.
+ * main-thread legacy worker fallback if an external Web Worker fails or hangs on Safari/WebKit.
  */
 async function getPdfDocumentWithFallback(
   buffer: ArrayBuffer
@@ -135,13 +142,29 @@ async function getPdfDocumentWithFallback(
 }> {
   const pdfjsLib = await loadPdfJs();
 
-  const tryOpen = async () => {
+  const tryOpen = async (workerTimeoutMs?: number) => {
     const dataCopy = new Uint8Array(buffer.slice(0));
     const loadingTask = pdfjsLib.getDocument({
       data: dataCopy,
       useWorkerFetch: false,
     });
-    const pdf = await loadingTask.promise;
+
+    const openPromise = loadingTask.promise;
+    const pdf = workerTimeoutMs
+      ? await withTimeout(
+          openPromise,
+          workerTimeoutMs,
+          'PDF worker initialization timed out.'
+        ).catch(async (err) => {
+          try {
+            await loadingTask.destroy();
+          } catch {
+            // Ignore cleanup errors on timed-out worker task
+          }
+          throw err;
+        })
+      : await openPromise;
+
     return {
       pdf,
       destroyTask: async () => {
@@ -155,7 +178,10 @@ async function getPdfDocumentWithFallback(
   };
 
   try {
-    return await tryOpen();
+    // If external Web Worker is active, give it a strict timeout so Safari never hangs silently
+    return await tryOpen(
+      workerFallbackActivated ? undefined : PDF_WORKER_FALLBACK_TIMEOUT_MS
+    );
   } catch (firstErr) {
     if (!workerFallbackActivated) {
       try {
@@ -294,28 +320,71 @@ export async function openPdfDocument(
 
 /**
  * Downloads a PDF from a validated http(s) URL (such as Supabase Storage public URL)
- * and opens it with lazy-loaded PDF.js without exposing a direct download UI.
+ * and opens it with lazy-loaded PDF.js, enforcing a 20s timeout so Safari/iPad never hangs.
  */
 export async function openPdfDocumentFromUrl(
-  url: string
+  url: string,
+  timeoutMs: number = PDF_LOAD_TIMEOUT_MS
 ): Promise<PDFDocumentProxy> {
   const parsed = new URL(url);
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('URL de PDF inválida.');
   }
-  const response = await fetch(parsed.toString(), { mode: 'cors' });
-  if (!response.ok) {
-    throw new Error(
-      `Não foi possível carregar o PDF (código ${response.status}).`
-    );
+
+  let controller: AbortController | null = null;
+  let fetchAbortTimer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    if (typeof AbortController !== 'undefined') {
+      controller = new AbortController();
+      fetchAbortTimer = setTimeout(() => {
+        try {
+          controller?.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }, timeoutMs);
+    }
+  } catch {
+    controller = null;
   }
-  const buffer = await response.arrayBuffer();
-  return openPdfDocument(buffer);
+
+  const loadFlow = async (): Promise<PDFDocumentProxy> => {
+    const response = await fetch(parsed.toString(), {
+      mode: 'cors',
+      signal: controller?.signal,
+    });
+    if (!response.ok) {
+      throw new Error(
+        `Não foi possível carregar o PDF (código ${response.status}).`
+      );
+    }
+    const buffer = await response.arrayBuffer();
+    return openPdfDocument(buffer);
+  };
+
+  try {
+    return await withTimeout(
+      loadFlow(),
+      timeoutMs,
+      'O carregamento do gibi demorou mais de 20 segundos. Verifique sua conexão e toque em "Tentar novamente".'
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(
+        'O carregamento do gibi demorou mais de 20 segundos. Verifique sua conexão e toque em "Tentar novamente".'
+      );
+    }
+    throw err;
+  } finally {
+    if (fetchAbortTimer !== null) {
+      clearTimeout(fetchAbortTimer);
+    }
+  }
 }
 
 /**
  * Renders a single PDF page sharply into the provided HTMLCanvasElement,
- * fitting inside maxWidth x maxHeight while honoring devicePixelRatio.
+ * capping render scale on mobile/iPad/Safari (max 1.25–1.45x) to keep memory safe.
  */
 export async function renderPdfPageToCanvas(
   pdf: PDFDocumentProxy,
@@ -327,24 +396,26 @@ export async function renderPdfPageToCanvas(
   const page = await pdf.getPage(pageNumber);
   const baseViewport = page.getViewport({ scale: 1 });
 
-  const fitScale = Math.min(
-    Math.max(240, maxWidth) / baseViewport.width,
-    Math.max(300, maxHeight) / baseViewport.height
-  );
+  const dims = computeSafePdfRenderDimensions({
+    baseWidth: baseViewport.width,
+    baseHeight: baseViewport.height,
+    maxWidth,
+    maxHeight,
+    devicePixelRatio:
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    userAgent:
+      typeof navigator !== 'undefined' ? navigator.userAgent || '' : '',
+    maxTouchPoints:
+      typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0,
+  });
 
-  // Cap DPR slightly lower on older low-memory tablets while keeping crisp pages
-  const dpr = Math.min(
-    typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-    2
-  );
-  const renderViewport = page.getViewport({ scale: fitScale * dpr });
-  const cssWidth = Math.round(baseViewport.width * fitScale);
-  const cssHeight = Math.round(baseViewport.height * fitScale);
+  const renderViewport = page.getViewport({ scale: dims.renderScale });
 
-  canvas.width = Math.round(renderViewport.width);
-  canvas.height = Math.round(renderViewport.height);
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
+  canvas.width = dims.canvasWidth;
+  canvas.height = dims.canvasHeight;
+  canvas.style.width = `${dims.cssWidth}px`;
+  canvas.style.height = `${dims.cssHeight}px`;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {

@@ -22,6 +22,7 @@ import {
   formatDateBR,
   hasFullLibraryAccess,
   isPassCurrentlyActive,
+  selectFeaturedStory,
 } from '../utils/accessRules';
 import { StoryCoverArt } from './StoryCoverArt';
 
@@ -59,8 +60,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
     ...categories.map((cat) => cat.name),
   ];
   const filteredStories = filterStoriesByCategory(stories, selectedCategory);
-  const featuredStory =
-    stories.find((s) => s.accessType === 'gratis') ?? stories[0] ?? null;
+  const featuredStory = selectFeaturedStory(stories);
 
   return (
     <div className="w-full max-w-full min-w-0 box-border space-y-5 pb-8">

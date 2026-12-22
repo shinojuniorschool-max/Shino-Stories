@@ -17,6 +17,7 @@ import {
   Square,
   Globe,
   Gauge,
+  RefreshCw,
 } from 'lucide-react';
 import type { Story } from '../types/story';
 import { useTheme } from '../context/ThemeContext';
@@ -24,6 +25,7 @@ import {
   closePdfDocument,
   extractPdfPageText,
   openPdfDocumentFromUrl,
+  PDF_LOAD_TIMEOUT_MS,
   renderPdfPageToCanvas,
 } from '../services/pdfService';
 import { clampPageNumber, isSafeMediaUrl } from '../utils/accessRules';
@@ -69,6 +71,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   const [loadingPdf, setLoadingPdf] = useState(true);
   const [renderingPage, setRenderingPage] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [reloadAttempt, setReloadAttempt] = useState(0);
 
   // Read-aloud (Web Speech API) state
   const [speechLang, setSpeechLang] = useState<SpeechLang>(() =>
@@ -441,7 +444,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     onClose();
   }, [onClose, stopSpeech, stopMp3Audio]);
 
-  // Load PDF from Supabase Storage public URL
+  // Load PDF from Supabase Storage public URL with 20s timeout & Safari/WebKit safe fallback
   useEffect(() => {
     let cancelled = false;
     let openedDoc: PDFDocumentProxy | null = null;
@@ -449,13 +452,17 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     async function load() {
       setLoadingPdf(true);
       setPdfError(null);
+      setPdfDoc(null);
       try {
         if (!isSafeMediaUrl(story.pdfUrl)) {
           throw new Error(
             'Link do arquivo PDF não encontrado para esta história.'
           );
         }
-        openedDoc = await openPdfDocumentFromUrl(story.pdfUrl);
+        openedDoc = await openPdfDocumentFromUrl(
+          story.pdfUrl,
+          PDF_LOAD_TIMEOUT_MS
+        );
         if (cancelled) {
           await closePdfDocument(openedDoc);
           return;
@@ -467,7 +474,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
           setPdfError(
             err instanceof Error
               ? err.message
-              : 'Não foi possível abrir este PDF.'
+              : 'Não foi possível abrir este PDF. Toque em "Tentar novamente".'
           );
         }
       } finally {
@@ -492,7 +499,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         closePdfDocument(openedDoc).catch(() => undefined);
       }
     };
-  }, [story.id, story.pdfUrl]);
+  }, [story.id, story.pdfUrl, reloadAttempt]);
 
   // Render active PDF page onto high-DPI canvas whenever page, viewport, or fullscreen changes
   const renderCurrentPdfPage = useCallback(async () => {
@@ -935,14 +942,30 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
                 </p>
               </div>
             ) : pdfError ? (
-              <div className="max-w-sm rounded-2xl bg-white dark:bg-[#112240] border border-[#FC2E5E]/60 p-6 text-center space-y-2">
+              <div
+                role="alert"
+                data-testid="reader-pdf-error"
+                className="max-w-sm rounded-2xl bg-white dark:bg-[#112240] border border-[#FC2E5E]/60 p-6 text-center space-y-3 shadow-xl"
+              >
                 <AlertCircle className="w-8 h-8 mx-auto text-[#FC2E5E]" />
                 <p className="font-display font-bold text-base">
                   Ops! Não foi possível abrir este PDF
                 </p>
-                <p className="text-xs text-[#022359]/75 dark:text-[#94A3B8]">
+                <p className="text-xs text-[#022359]/75 dark:text-[#94A3B8] leading-relaxed">
                   {pdfError}
                 </p>
+                <button
+                  type="button"
+                  data-testid="reader-retry-pdf"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setReloadAttempt((prev) => prev + 1);
+                  }}
+                  className="mt-1 min-h-[42px] px-4 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-sm transition-all"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Tentar novamente
+                </button>
               </div>
             ) : (
               <div className="relative rounded-2xl overflow-hidden shadow-2xl border border-[#C4DCF2] dark:border-white/10 bg-white max-w-full">

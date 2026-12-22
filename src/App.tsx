@@ -195,7 +195,7 @@ function ShinoStoryAppShell() {
   // Admin: Stories CRUD (Supabase "stories" + Storage bucket "comics")
   const handleUploadPdfStory = async (input: UploadStoryInput) => {
     const created = await storageService.uploadPdfStory(input);
-    setStories((prev) => [created, ...prev]);
+    setStories((prev) => [...prev, created]);
   };
 
   const handleUpdateStory = async (story: Story, input: UpdateStoryInput) => {

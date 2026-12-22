@@ -137,7 +137,7 @@ export function canReadStory(
 }
 
 /**
- * Filters stories by selected category pill.
+ * Filters stories by selected category pill, preserving pedagogical ascending order.
  */
 export function filterStoriesByCategory(
   stories: Story[],
@@ -145,6 +145,20 @@ export function filterStoriesByCategory(
 ): Story[] {
   if (category === 'Todas') return stories;
   return stories.filter((s) => s.category === category);
+}
+
+/**
+ * Picks the featured story for the top "NOVA HISTÓRIA" hero card from an ascending
+ * created_at list: prefers the most recent free story, falling back to the most recent story.
+ */
+export function selectFeaturedStory(stories: readonly Story[]): Story | null {
+  if (stories.length === 0) return null;
+  for (let i = stories.length - 1; i >= 0; i--) {
+    if (stories[i].accessType === 'gratis') {
+      return stories[i];
+    }
+  }
+  return stories[stories.length - 1] ?? null;
 }
 
 /**
