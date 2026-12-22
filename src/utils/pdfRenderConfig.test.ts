@@ -164,11 +164,15 @@ test('computeSafePdfRenderDimensions preserves exact page aspect ratio across po
   }
 });
 
-test('detectHorizontalSwipe requires >= 50px horizontal travel and ignores small taps or vertical swipes', () => {
-  assert.equal(detectHorizontalSwipe(-49, 0), null);
-  assert.equal(detectHorizontalSwipe(49, 0), null);
+test('detectHorizontalSwipe requires >= 55px horizontal travel and |dx| > |dy| * 1.5', () => {
+  assert.equal(detectHorizontalSwipe(-54, 0), null);
+  assert.equal(detectHorizontalSwipe(54, 0), null);
   assert.equal(detectHorizontalSwipe(0, 0), null);
-  assert.equal(detectHorizontalSwipe(-50, 10), 'next');
-  assert.equal(detectHorizontalSwipe(50, -10), 'prev');
-  assert.equal(detectHorizontalSwipe(-75, 80), null);
+  assert.equal(detectHorizontalSwipe(-10, 2), null);
+  assert.equal(detectHorizontalSwipe(-55, 10), 'next');
+  assert.equal(detectHorizontalSwipe(55, -10), 'prev');
+  // Diagonal swipe where |dx| <= |dy| * 1.5 must be ignored
+  assert.equal(detectHorizontalSwipe(-60, 40), null);
+  assert.equal(detectHorizontalSwipe(60, -45), null);
+  assert.equal(detectHorizontalSwipe(-61, 40), 'next');
 });

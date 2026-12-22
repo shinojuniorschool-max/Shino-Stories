@@ -708,8 +708,17 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     };
   }, []);
 
-  // Touch swipe handlers (horizontal swipe left -> next, swipe right -> prev)
+  // Touch swipe handlers (ONLY intentional single-finger horizontal swipe >= 55px & |dx| > |dy|*1.5)
   const handleTouchStart = (e: React.TouchEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, a')) {
+      touchStartRef.current = null;
+      return;
+    }
+    if (e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
     const touch = e.touches[0];
     if (!touch) return;
     touchStartRef.current = {
@@ -717,6 +726,10 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
       y: touch.clientY,
       time: Date.now(),
     };
+  };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
@@ -736,10 +749,10 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     }
   };
 
-  // Stage tap handler: NEVER turns pages on tap; in fullscreen, toggles discreet bottom controls
+  // Stage tap handler: NEVER turns pages on tap/click anywhere; in fullscreen only toggles bottom toolbar
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest('button')) return;
+    if (target.closest('button, input, a')) return;
     if (isFullscreen) {
       revealFullscreenControls();
     }
@@ -908,15 +921,16 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         </div>
       )}
 
-      {/* Main Reading Stage (Horizontal Swipe >= 50px; explicit buttons for page turns) */}
+      {/* Main Reading Stage (Intentional Horizontal Swipe >= 55px; NO tap-to-turn anywhere) */}
       <div
         ref={stageRef}
         onTouchStart={handleTouchStart}
+        onTouchCancel={handleTouchCancel}
         onTouchEnd={handleTouchEnd}
         onClick={handleStageClick}
         data-testid="reader-stage"
         className={`relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center ${
-          isFullscreen ? 'p-2 sm:p-4 cursor-pointer' : 'p-2.5 sm:p-5'
+          isFullscreen ? 'p-2 sm:p-4' : 'p-2.5 sm:p-5'
         } select-none`}
       >
         {/* Always-visible discreet Exit button in top-right corner during Fullscreen */}

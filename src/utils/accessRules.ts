@@ -85,8 +85,15 @@ export function isPassCurrentlyActive(
 /**
  * Creates a newly activated 6-month Pix Pass state.
  */
-export function createActivatedPass(now: Date = new Date()): PassState {
-  const expires = addMonths(now, PASS_DURATION_MONTHS);
+export function createActivatedPass(
+  now: Date = new Date(),
+  durationMonths: number = PASS_DURATION_MONTHS
+): PassState {
+  const safeMonths =
+    Number.isFinite(durationMonths) && durationMonths >= 1
+      ? Math.round(durationMonths)
+      : PASS_DURATION_MONTHS;
+  const expires = addMonths(now, safeMonths);
   const txSuffix = Math.floor(100000 + Math.random() * 900000);
   return {
     active: true,

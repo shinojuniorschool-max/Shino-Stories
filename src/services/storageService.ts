@@ -1,6 +1,7 @@
 import type {
   AgeRange,
   CategoryItem,
+  PassSettings,
   PassState,
   Story,
   StudentAccess,
@@ -18,6 +19,12 @@ import {
   buildAudioStoragePath,
   isValidAudioUrl,
 } from '../utils/audioHelpers';
+import {
+  DEFAULT_PASS_SETTINGS,
+  normalizePassSettingsRow,
+  validateAsaasUrl,
+  type SupabaseSettingsRow,
+} from '../utils/passSettings';
 import {
   COMICS_BUCKET,
   getSupabaseClient,
@@ -53,6 +60,13 @@ export interface UpdateStoryInput {
   isFree: boolean;
   audioFile?: File | null;
   removeAudio?: boolean;
+}
+
+export interface UpdatePassSettingsInput {
+  price: number;
+  durationMonths: number;
+  asaasUrl: string | null;
+  promoBadge: string;
 }
 
 export type StudentLoginResult =
@@ -168,6 +182,10 @@ export interface IStorageService {
   deleteStudent(studentId: string): Promise<void>;
   loginStudentByEmail(email: string): Promise<StudentLoginResult>;
   verifyStudentSession(session: StudentSession): Promise<StudentSession | null>;
+
+  // Pass Settings ("settings" table, row id = 1)
+  loadSettings(): Promise<PassSettings>;
+  saveSettings(input: UpdatePassSettingsInput): Promise<PassSettings>;
 
   // Browser session helpers (localStorage)
   loadStudentSession(): StudentSession | null;
@@ -826,5 +844,66 @@ export const storageService: IStorageService = {
     } catch {
       // Ignore storage quota error
     }
+  },
+
+  async loadSettings(): Promise<PassSettings> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return { ...DEFAULT_PASS_SETTINGS };
+
+    try {
+      const { data, error } = await supabase
+        .from('settings')
+        .select('id, price, duration_months, asaas_url, promo_badge')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (error || !data) {
+        return { ...DEFAULT_PASS_SETTINGS };
+      }
+
+      return normalizePassSettingsRow(data as SupabaseSettingsRow);
+    } catch {
+      return { ...DEFAULT_PASS_SETTINGS };
+    }
+  },
+
+  async saveSettings(input: UpdatePassSettingsInput): Promise<PassSettings> {
+    const supabase = requireSupabaseClient();
+
+    const safePrice = Math.round(input.price * 100) / 100;
+    const safeDuration = Math.round(input.durationMonths);
+    const urlValidation = validateAsaasUrl(input.asaasUrl);
+    if (!urlValidation.valid) {
+      throw new Error(urlValidation.error ?? 'Link do Asaas inválido.');
+    }
+
+    const cleanPromoBadge = input.promoBadge.trim();
+    if (!cleanPromoBadge) {
+      throw new Error('Informe o selo ou texto promocional do topo.');
+    }
+
+    const payload = {
+      id: 1,
+      price: safePrice,
+      duration_months: safeDuration,
+      asaas_url: urlValidation.normalized,
+      promo_badge: cleanPromoBadge,
+    };
+
+    const { data, error } = await supabase
+      .from('settings')
+      .upsert(payload, { onConflict: 'id' })
+      .select('id, price, duration_months, asaas_url, promo_badge')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Erro ao salvar configurações na tabela settings: ${
+          error?.message ?? 'resposta vazia'
+        }`
+      );
+    }
+
+    return normalizePassSettingsRow(data as SupabaseSettingsRow);
   },
 };

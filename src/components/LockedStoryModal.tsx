@@ -1,10 +1,16 @@
 import React from 'react';
 import { Lock, QrCode, X, CheckCircle2, Mail } from 'lucide-react';
-import type { Story } from '../types/story';
+import type { PassSettings, Story } from '../types/story';
+import {
+  DEFAULT_PASS_SETTINGS,
+  formatCurrencyBRL,
+  formatDurationLabel,
+} from '../utils/passSettings';
 import { StoryCoverArt } from './StoryCoverArt';
 
 interface LockedStoryModalProps {
   story: Story | null;
+  passSettings?: PassSettings;
   onClose: () => void;
   onOpenLogin: () => void;
   onGoToPass: () => void;
@@ -12,11 +18,15 @@ interface LockedStoryModalProps {
 
 export const LockedStoryModal: React.FC<LockedStoryModalProps> = ({
   story,
+  passSettings = DEFAULT_PASS_SETTINGS,
   onClose,
   onOpenLogin,
   onGoToPass,
 }) => {
   if (!story) return null;
+
+  const formattedPrice = formatCurrencyBRL(passSettings.price);
+  const durationLabel = formatDurationLabel(passSettings.durationMonths);
 
   return (
     <div
@@ -71,7 +81,9 @@ export const LockedStoryModal: React.FC<LockedStoryModalProps> = ({
           <div className="mt-5 rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] dark:border dark:border-[rgba(148,163,184,0.14)] p-4 space-y-2">
             <div className="flex items-center gap-2 text-sm font-bold text-[#022359] dark:text-[#E2E8F0]">
               <CheckCircle2 className="w-4 h-4 text-[#005EB2] dark:text-[#FBD705] shrink-0" />
-              <span>Apenas R$ 29,90 no Pix por 6 meses inteiros</span>
+              <span>
+                Apenas {formattedPrice} no Pix por {durationLabel} inteiros
+              </span>
             </div>
             <div className="flex items-center gap-2 text-sm font-bold text-[#022359] dark:text-[#E2E8F0]">
               <CheckCircle2 className="w-4 h-4 text-[#005EB2] dark:text-[#FBD705] shrink-0" />

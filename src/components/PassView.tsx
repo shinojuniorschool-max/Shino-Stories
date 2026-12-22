@@ -9,30 +9,34 @@ import {
   Sparkles,
   X,
   RotateCcw,
+  ExternalLink,
 } from 'lucide-react';
-import type { PassState } from '../types/story';
+import type { PassSettings, PassState } from '../types/story';
 import {
   formatDateBR,
   generateDemoPixCopyPaste,
   isPassCurrentlyActive,
 } from '../utils/accessRules';
+import {
+  DEFAULT_PASS_SETTINGS,
+  formatCurrencyBRL,
+  formatDurationLabel,
+  formatMonthlyBreakdownText,
+  formatPlanFrequencyLabel,
+  validateAsaasUrl,
+} from '../utils/passSettings';
 
 interface PassViewProps {
   passState: PassState;
+  passSettings?: PassSettings;
   onActivatePass: () => void;
   onResetToFreeMode: () => void;
   onGoToShelf: () => void;
 }
 
-const PASS_BENEFITS = [
-  'Todas as histórias e gibis liberados imediatamente na estante',
-  'Coleções completas: Gibis da Luísa, Inglês, Bíblicas e Matemática',
-  'Novas histórias educativas adicionadas todo mês pela Shino School',
-  'Sem cobrança recorrente: renovação 100% opcional após os 6 meses',
-];
-
 export const PassView: React.FC<PassViewProps> = ({
   passState,
+  passSettings = DEFAULT_PASS_SETTINGS,
   onActivatePass,
   onResetToFreeMode,
   onGoToShelf,
@@ -42,10 +46,32 @@ export const PassView: React.FC<PassViewProps> = ({
   const [justActivated, setJustActivated] = useState(false);
 
   const passActive = isPassCurrentlyActive(passState);
+  const formattedPrice = formatCurrencyBRL(passSettings.price);
+  const durationLabel = formatDurationLabel(passSettings.durationMonths);
+  const frequencyLabel = formatPlanFrequencyLabel(passSettings.durationMonths);
+  const monthlyBreakdown = formatMonthlyBreakdownText(
+    passSettings.price,
+    passSettings.durationMonths
+  );
+  const asaasCheck = validateAsaasUrl(passSettings.asaasUrl);
+  const safeAsaasUrl = asaasCheck.valid ? asaasCheck.normalized : null;
+
+  const passBenefits = useMemo(
+    () => [
+      'Todas as histórias e gibis liberados imediatamente na estante',
+      'Coleções completas: Gibis da Luísa, Inglês, Bíblicas e Matemática',
+      'Novas histórias educativas adicionadas todo mês pela Shino School',
+      `Sem cobrança recorrente: renovação 100% opcional após ${
+        passSettings.durationMonths === 1 ? 'o mês' : `os ${durationLabel}`
+      }`,
+    ],
+    [durationLabel, passSettings.durationMonths]
+  );
 
   const pixCode = useMemo(
-    () => generateDemoPixCopyPaste('6MESES2026'),
-    []
+    () =>
+      generateDemoPixCopyPaste(`${passSettings.durationMonths}MESES2026`),
+    [passSettings.durationMonths]
   );
 
   const handleCopyPix = async () => {
@@ -71,15 +97,24 @@ export const PassView: React.FC<PassViewProps> = ({
       <section className="rounded-3xl overflow-hidden bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-lg">
         {/* Top Brand Highlight Header */}
         <div className="bg-gradient-to-br from-[#005EB2] via-[#0B2A5B] to-[#08142B] dark:from-[#162C52] dark:via-[#112240] dark:to-[#0B1A33] p-6 sm:p-8 text-white dark:border-b dark:border-[rgba(148,163,184,0.14)]">
-          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
-            <Crown className="w-4 h-4" />
-            PASSE SHINO STORIES • Pix 6 Meses
+          <div
+            data-testid="pass-promo-badge"
+            className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]"
+          >
+            <Crown className="w-4 h-4 shrink-0" />
+            <span>{passSettings.promoBadge}</span>
           </div>
-          <h1 className="mt-2 font-display text-2xl sm:text-4xl font-bold leading-tight text-white [text-wrap:balance]">
-            Acesso Completo por 6 Meses!
+          <h1
+            data-testid="pass-hero-title"
+            className="mt-2 font-display text-2xl sm:text-4xl font-bold leading-tight text-white [text-wrap:balance]"
+          >
+            Acesso Completo por {durationLabel}!
           </h1>
-          <p className="mt-2 text-sm sm:text-base font-bold text-[#FBD705]">
-            Apenas R$ 29,90 no Pix • Sem mensalidade e sem cartão preso!
+          <p
+            data-testid="pass-hero-subtitle"
+            className="mt-2 text-sm sm:text-base font-bold text-[#FBD705]"
+          >
+            Apenas {formattedPrice} no Pix • Sem mensalidade e sem cartão preso!
           </p>
 
           {passActive && (
@@ -87,7 +122,7 @@ export const PassView: React.FC<PassViewProps> = ({
               <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <CheckCircle2 className="w-5 h-5 text-[#4ADE80] shrink-0" />
                 <span>
-                  Passe Ativo • 6 Meses (válido até{' '}
+                  Passe Ativo • {durationLabel} (válido até{' '}
                   <strong className="tabular-nums text-[#FBD705]">
                     {formatDateBR(passState.expiresAt)}
                   </strong>
@@ -114,7 +149,7 @@ export const PassView: React.FC<PassViewProps> = ({
               O que está incluído no Passe Shino Stories:
             </h2>
             <ul className="space-y-3">
-              {PASS_BENEFITS.map((item) => (
+              {passBenefits.map((item) => (
                 <li
                   key={item}
                   className="flex items-start gap-3 text-sm sm:text-base font-semibold text-[#022359]/90 dark:text-[#E2E8F0]"
@@ -130,32 +165,53 @@ export const PassView: React.FC<PassViewProps> = ({
           <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] p-4 flex items-center justify-between gap-4 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]">
             <div>
               <p className="text-xs font-extrabold uppercase tracking-wide text-[#005EB2] dark:text-[#FBD705]">
-                Pagamento único semestral
+                {frequencyLabel}
               </p>
-              <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] mt-0.5">
-                Menos de R$ 5,00 por mês para toda a família ler
+              <p
+                data-testid="pass-monthly-breakdown"
+                className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] mt-0.5"
+              >
+                {monthlyBreakdown} para toda a família ler
               </p>
             </div>
             <div className="text-right shrink-0">
-              <p className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#FBD705] tabular-nums leading-none">
-                R$ 29,90
+              <p
+                data-testid="pass-big-price"
+                className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#FBD705] tabular-nums leading-none"
+              >
+                {formattedPrice}
               </p>
               <p className="text-[11px] font-bold text-[#022359]/65 dark:text-[#94A3B8] mt-0.5">
-                por 6 meses
+                por {durationLabel}
               </p>
             </div>
           </div>
 
-          {/* Primary Action Button */}
+          {/* Primary Action Button (opens Asaas URL in new tab when configured, otherwise built-in Pix modal) */}
           <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={() => setShowPixModal(true)}
-              className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all"
-            >
-              <QrCode className="w-5 h-5 text-[#005EB2]" />
-              GERAR PIX • R$ 29,90
-            </button>
+            {safeAsaasUrl ? (
+              <a
+                href={safeAsaasUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="pass-generate-pix-link"
+                className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all no-underline"
+              >
+                <QrCode className="w-5 h-5 text-[#005EB2] shrink-0" />
+                <span>GERAR PIX • {formattedPrice}</span>
+                <ExternalLink className="w-4 h-4 text-[#08142B]/70 shrink-0" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                data-testid="pass-generate-pix-button"
+                onClick={() => setShowPixModal(true)}
+                className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all"
+              >
+                <QrCode className="w-5 h-5 text-[#005EB2] shrink-0" />
+                <span>GERAR PIX • {formattedPrice}</span>
+              </button>
+            )}
             <p className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#022359]/70 dark:text-[#94A3B8] text-center">
               <ShieldCheck className="w-4 h-4 text-[#005EB2] dark:text-[#FBD705] shrink-0" />
               Pagamento via Asaas • Liberação automática
@@ -200,7 +256,7 @@ export const PassView: React.FC<PassViewProps> = ({
                     id="pix-modal-title"
                     className="font-display text-xl font-bold text-[#022359] dark:text-[#F1F5F9] mt-0.5"
                   >
-                    Pague R$ 29,90 via Pix
+                    Pague {formattedPrice} via Pix
                   </h3>
                 </div>
                 <button
@@ -222,7 +278,7 @@ export const PassView: React.FC<PassViewProps> = ({
                     viewBox="0 0 21 21"
                     className="block"
                     role="img"
-                    aria-label="QR Code Pix Passe Shino Stories R$ 29,90"
+                    aria-label={`QR Code Pix Passe Shino Stories ${formattedPrice}`}
                   >
                     <rect width="21" height="21" fill="#FFFFFF" />
                     {/* Top-left finder */}
@@ -314,7 +370,7 @@ export const PassView: React.FC<PassViewProps> = ({
                   Simular Pagamento Aprovado
                 </button>
                 <p className="text-[11px] font-semibold text-center text-[#022359]/65 dark:text-[#94A3B8]">
-                  Modo de demonstração: libera imediatamente +6 meses de Passe Ativo para teste.
+                  Modo de demonstração: libera imediatamente +{durationLabel} de Passe Ativo para teste.
                 </p>
               </div>
             </div>

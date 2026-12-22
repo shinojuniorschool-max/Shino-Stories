@@ -4,6 +4,7 @@ import type {
   AppTab,
   CategoryFilter,
   CategoryItem,
+  PassSettings,
   PassState,
   Story,
   StoryCategory,
@@ -14,6 +15,7 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import {
   storageService,
   type StudentLoginResult,
+  type UpdatePassSettingsInput,
   type UpdateStoryInput,
   type UploadStoryInput,
 } from './services/storageService';
@@ -24,6 +26,7 @@ import {
   isAdminUrlActive,
   renameCategoryOnStories,
 } from './utils/accessRules';
+import { DEFAULT_PASS_SETTINGS } from './utils/passSettings';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { BottomNav, type PublicTab } from './components/BottomNav';
@@ -53,6 +56,9 @@ function ShinoStoryAppShell() {
   const [stories, setStories] = useState<Story[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [students, setStudents] = useState<StudentAccess[]>([]);
+  const [passSettings, setPassSettings] = useState<PassSettings>(
+    DEFAULT_PASS_SETTINGS
+  );
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -71,15 +77,17 @@ function ShinoStoryAppShell() {
     setLoadingLibrary(true);
     setLoadError(null);
     try {
-      const [loadedStories, loadedCategories, loadedStudents] =
+      const [loadedStories, loadedCategories, loadedStudents, loadedSettings] =
         await Promise.all([
           storageService.loadStories(),
           storageService.loadCategories(),
           storageService.loadStudents(),
+          storageService.loadSettings(),
         ]);
       setStories(loadedStories);
       setCategories(loadedCategories);
       setStudents(loadedStudents);
+      setPassSettings(loadedSettings);
     } catch (err) {
       setLoadError(
         err instanceof Error
@@ -176,7 +184,7 @@ function ShinoStoryAppShell() {
   };
 
   const handleActivatePass = () => {
-    const activated = createActivatedPass();
+    const activated = createActivatedPass(new Date(), passSettings.durationMonths);
     setPassState(activated);
     storageService.savePassState(activated);
   };
@@ -291,6 +299,12 @@ function ShinoStoryAppShell() {
     ) {
       handleLogoutStudent();
     }
+  };
+
+  // Admin: Pass Settings CRUD (Supabase "settings" row id = 1)
+  const handleSavePassSettings = async (input: UpdatePassSettingsInput) => {
+    const saved = await storageService.saveSettings(input);
+    setPassSettings(saved);
   };
 
   return (
@@ -417,6 +431,7 @@ function ShinoStoryAppShell() {
             {activeTab === 'passe' && (
               <PassView
                 passState={passState}
+                passSettings={passSettings}
                 onActivatePass={handleActivatePass}
                 onResetToFreeMode={handleResetToFreeMode}
                 onGoToShelf={() => setActiveTab('estante')}
@@ -429,6 +444,7 @@ function ShinoStoryAppShell() {
                 stories={stories}
                 categories={categories}
                 students={students}
+                passSettings={passSettings}
                 onUploadPdfStory={handleUploadPdfStory}
                 onUpdateStory={handleUpdateStory}
                 onToggleStoryAccess={handleToggleStoryAccess}
@@ -440,6 +456,7 @@ function ShinoStoryAppShell() {
                 onAddStudent={handleAddStudent}
                 onToggleStudentPass={handleToggleStudentPass}
                 onDeleteStudent={handleDeleteStudent}
+                onSavePassSettings={handleSavePassSettings}
                 onExitAdmin={() => handleSelectPublicTab('estante')}
               />
             )}
@@ -465,6 +482,7 @@ function ShinoStoryAppShell() {
       {/* Locked Exclusive Story Modal (Email Login or Passe Pix) */}
       <LockedStoryModal
         story={lockedModalStory}
+        passSettings={passSettings}
         onClose={() => setLockedModalStory(null)}
         onOpenLogin={() => {
           setLockedModalStory(null);

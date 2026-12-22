@@ -55,3 +55,11 @@ export interface StudentSession {
   loggedInAt: string;
 }
 
+export interface PassSettings {
+  id: number;
+  price: number;
+  durationMonths: number;
+  asaasUrl: string | null;
+  promoBadge: string;
+}
+

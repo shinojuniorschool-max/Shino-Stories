@@ -8,7 +8,8 @@ export const PDF_WORKER_FALLBACK_TIMEOUT_MS = 8_000;
 export const MOBILE_MAX_CANVAS_PIXELS = 2_200_000; // ~8.8 MB RGBA — well under Safari iOS memory cap
 export const MAX_PDF_CANVAS_WIDTH = 1400; // Prevents blank-canvas OOM on older iPads/Safari
 export const MAX_PDF_DPR = 1.5;
-export const MIN_SWIPE_DISTANCE_PX = 50;
+export const MIN_SWIPE_DISTANCE_PX = 55;
+export const MIN_SWIPE_HORIZONTAL_RATIO = 1.5;
 
 export interface PdfDeviceInfo {
   viewportWidth: number;
@@ -35,8 +36,8 @@ export interface PdfRenderDimensions {
 }
 
 /**
- * Detects an intentional horizontal page-turn swipe (minimum 50px horizontal travel
- * and predominantly horizontal over vertical movement).
+ * Detects an intentional horizontal page-turn swipe:
+ * Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.5
  */
 export function detectHorizontalSwipe(
   dx: number,
@@ -45,7 +46,7 @@ export function detectHorizontalSwipe(
 ): 'next' | 'prev' | null {
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
-  if (absX < minDistance || absX <= absY * 1.15) {
+  if (absX < minDistance || absX <= absY * MIN_SWIPE_HORIZONTAL_RATIO) {
     return null;
   }
   return dx < 0 ? 'next' : 'prev';

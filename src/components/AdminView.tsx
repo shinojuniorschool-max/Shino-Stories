@@ -18,16 +18,22 @@ import {
   Check,
   X,
   Headphones,
+  CreditCard,
+  Crown,
+  QrCode,
+  ExternalLink,
 } from 'lucide-react';
 import type {
   AccessType,
   AgeRange,
   CategoryItem,
+  PassSettings,
   Story,
   StoryCategory,
   StudentAccess,
 } from '../types/story';
 import type {
+  UpdatePassSettingsInput,
   UpdateStoryInput,
   UploadStoryInput,
 } from '../services/storageService';
@@ -44,6 +50,16 @@ import {
   validateNewAdminPin,
 } from '../utils/accessRules';
 import { validateMp3File } from '../utils/audioHelpers';
+import {
+  DEFAULT_PASS_SETTINGS,
+  formatCurrencyBRL,
+  formatDurationLabel,
+  formatMonthlyBreakdownText,
+  formatPlanFrequencyLabel,
+  parseDurationMonthsInput,
+  parsePriceInput,
+  validateAsaasUrl,
+} from '../utils/passSettings';
 import { extractPdfMetadataAndCover } from '../services/pdfService';
 import { StoryCoverArt } from './StoryCoverArt';
 
@@ -55,6 +71,7 @@ interface AdminViewProps {
   stories: Story[];
   categories: CategoryItem[];
   students: StudentAccess[];
+  passSettings?: PassSettings;
   onUploadPdfStory: (input: UploadStoryInput) => Promise<void>;
   onUpdateStory: (story: Story, input: UpdateStoryInput) => Promise<void>;
   onToggleStoryAccess: (storyId: string) => Promise<void>;
@@ -70,16 +87,18 @@ interface AdminViewProps {
   ) => Promise<void>;
   onToggleStudentPass: (studentId: string) => Promise<void>;
   onDeleteStudent: (studentId: string) => Promise<void>;
+  onSavePassSettings?: (input: UpdatePassSettingsInput) => Promise<void>;
   onExitAdmin?: () => void;
 }
 
-type AdminSubTab = 'upload' | 'categorias' | 'alunos';
+type AdminSubTab = 'upload' | 'categorias' | 'alunos' | 'plano';
 
 export const AdminView: React.FC<AdminViewProps> = ({
   isSupabaseReady,
   stories,
   categories,
   students,
+  passSettings = DEFAULT_PASS_SETTINGS,
   onUploadPdfStory,
   onUpdateStory,
   onToggleStoryAccess,
@@ -91,6 +110,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onAddStudent,
   onToggleStudentPass,
   onDeleteStudent,
+  onSavePassSettings,
   onExitAdmin,
 }) => {
   const configuredEnvPin = resolveConfiguredAdminPin(
@@ -180,6 +200,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
     message: string;
   } | null>(null);
 
+  // Pass Settings Form State (Supabase "settings" table, row id = 1)
+  const [planPriceInput, setPlanPriceInput] = useState(() =>
+    passSettings.price.toFixed(2)
+  );
+  const [planDurationInput, setPlanDurationInput] = useState(() =>
+    String(passSettings.durationMonths)
+  );
+  const [planPromoBadgeInput, setPlanPromoBadgeInput] = useState(
+    () => passSettings.promoBadge
+  );
+  const [planAsaasUrlInput, setPlanAsaasUrlInput] = useState(
+    () => passSettings.asaasUrl ?? ''
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsFeedback, setSettingsFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  // Sync form inputs whenever passSettings updates from Supabase
+  useEffect(() => {
+    setPlanPriceInput(passSettings.price.toFixed(2));
+    setPlanDurationInput(String(passSettings.durationMonths));
+    setPlanPromoBadgeInput(passSettings.promoBadge);
+    setPlanAsaasUrlInput(passSettings.asaasUrl ?? '');
+  }, [
+    passSettings.price,
+    passSettings.durationMonths,
+    passSettings.promoBadge,
+    passSettings.asaasUrl,
+  ]);
+
   // Keep PDF upload category select synchronized when categories change
   useEffect(() => {
     if (categories.length === 0) {
@@ -191,6 +243,75 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setCategory(categories[0].name);
     }
   }, [categories, category]);
+
+  const handleSaveSettingsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSettingsFeedback(null);
+
+    if (!onSavePassSettings) return;
+
+    const parsedPrice = parsePriceInput(planPriceInput);
+    if (parsedPrice === null) {
+      setSettingsFeedback({
+        type: 'error',
+        message:
+          'Informe um valor válido em reais (exemplo: 29.90 ou 29,90).',
+      });
+      return;
+    }
+
+    const parsedDuration = parseDurationMonthsInput(planDurationInput);
+    if (parsedDuration === null) {
+      setSettingsFeedback({
+        type: 'error',
+        message: 'Informe uma duração inteira entre 1 e 60 meses.',
+      });
+      return;
+    }
+
+    const cleanBadge = planPromoBadgeInput.trim();
+    if (!cleanBadge) {
+      setSettingsFeedback({
+        type: 'error',
+        message: 'Informe o selo ou texto promocional do topo.',
+      });
+      return;
+    }
+
+    const asaasCheck = validateAsaasUrl(planAsaasUrlInput);
+    if (!asaasCheck.valid) {
+      setSettingsFeedback({
+        type: 'error',
+        message: asaasCheck.error ?? 'Link do Asaas inválido.',
+      });
+      return;
+    }
+
+    setSavingSettings(true);
+    try {
+      await onSavePassSettings({
+        price: parsedPrice,
+        durationMonths: parsedDuration,
+        promoBadge: cleanBadge,
+        asaasUrl: asaasCheck.normalized,
+      });
+      setSettingsFeedback({
+        type: 'success',
+        message:
+          'Configurações do Passe Pix salvas com sucesso! A tela pública já está atualizada.',
+      });
+    } catch (err) {
+      setSettingsFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao salvar configurações no Supabase.',
+      });
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const categoryCounts = countStoriesByCategory(
     stories,
@@ -883,7 +1004,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]"
       >
         <button
           type="button"
@@ -897,7 +1018,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           }`}
         >
           <FileUp className="w-4 h-4 shrink-0" />
-          <span className="truncate">Subir Nova História (PDF)</span>
+          <span className="truncate">Histórias (PDF)</span>
         </button>
         <button
           type="button"
@@ -911,7 +1032,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           }`}
         >
           <Tags className="w-4 h-4 shrink-0" />
-          <span className="truncate">Gerenciar Categorias</span>
+          <span className="truncate">Categorias</span>
         </button>
         <button
           type="button"
@@ -925,7 +1046,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
           }`}
         >
           <Users className="w-4 h-4 shrink-0" />
-          <span className="truncate">Gerenciar Alunos / Acessos</span>
+          <span className="truncate">Alunos / Acessos</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="admin-tab-plano"
+          aria-selected={activeSubTab === 'plano'}
+          onClick={() => setActiveSubTab('plano')}
+          className={`min-h-[44px] px-3 py-2 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all ${
+            activeSubTab === 'plano'
+              ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-sm'
+              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]'
+          }`}
+        >
+          <CreditCard className="w-4 h-4 shrink-0" />
+          <span className="truncate">Preço / Plano</span>
         </button>
       </div>
 
@@ -1969,6 +2105,239 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </section>
         </div>
       )}
+
+      {/* SUB-TAB 4: Pricing / Plan Settings (Supabase "settings" row id = 1) */}
+      {activeSubTab === 'plano' && (() => {
+        const previewPrice =
+          parsePriceInput(planPriceInput) ?? passSettings.price;
+        const previewDuration =
+          parseDurationMonthsInput(planDurationInput) ??
+          passSettings.durationMonths;
+        const previewBadge =
+          planPromoBadgeInput.trim() || passSettings.promoBadge;
+        const previewAsaasCheck = validateAsaasUrl(planAsaasUrlInput);
+        const previewFormattedPrice = formatCurrencyBRL(previewPrice);
+        const previewDurationLabel = formatDurationLabel(previewDuration);
+        const previewMonthlyText = formatMonthlyBreakdownText(
+          previewPrice,
+          previewDuration
+        );
+        const previewFrequency = formatPlanFrequencyLabel(previewDuration);
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9] flex items-center gap-2">
+                  <CreditCard className="w-5 h-5 text-[#005EB2] dark:text-[#FBD705]" />
+                  Preço / Plano do Passe Pix
+                </h2>
+                <p className="mt-1 text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
+                  Edite o valor, a duração, o selo promocional e o link de
+                  pagamento do Asaas exibidos na aba pública Passe Pix.
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveSettingsSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="settings-price-input"
+                      className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                    >
+                      Valor do Passe (R$)
+                    </label>
+                    <input
+                      id="settings-price-input"
+                      data-testid="settings-price-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={planPriceInput}
+                      onChange={(e) => {
+                        setPlanPriceInput(e.target.value);
+                        setSettingsFeedback(null);
+                      }}
+                      placeholder="29.90"
+                      className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-duration-input"
+                      className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                    >
+                      Duração em meses
+                    </label>
+                    <input
+                      id="settings-duration-input"
+                      data-testid="settings-duration-input"
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      value={planDurationInput}
+                      onChange={(e) => {
+                        setPlanDurationInput(e.target.value);
+                        setSettingsFeedback(null);
+                      }}
+                      placeholder="6"
+                      className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="settings-promo-input"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                  >
+                    Selo / texto promocional do topo
+                  </label>
+                  <input
+                    id="settings-promo-input"
+                    data-testid="settings-promo-input"
+                    type="text"
+                    maxLength={90}
+                    value={planPromoBadgeInput}
+                    onChange={(e) => {
+                      setPlanPromoBadgeInput(e.target.value);
+                      setSettingsFeedback(null);
+                    }}
+                    placeholder="PASSE SHINO STORIES • PIX 6 MESES"
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  />
+                  <p className="mt-1 text-[11px] font-semibold text-[#022359]/60 dark:text-[#94A3B8]">
+                    Ex.: &quot;PASSE SHINO STORIES • PIX 6 MESES&quot; ou
+                    &quot;PROMOÇÃO DE LANÇAMENTO&quot;
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="settings-asaas-input"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                  >
+                    Link de pagamento do Asaas (opcional)
+                  </label>
+                  <input
+                    id="settings-asaas-input"
+                    data-testid="settings-asaas-input"
+                    type="url"
+                    value={planAsaasUrlInput}
+                    onChange={(e) => {
+                      setPlanAsaasUrlInput(e.target.value);
+                      setSettingsFeedback(null);
+                    }}
+                    placeholder="https://www.asaas.com/c/..."
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  />
+                  <p className="mt-1 text-[11px] font-semibold text-[#022359]/60 dark:text-[#94A3B8]">
+                    Quando preenchido, o botão &quot;GERAR PIX&quot; abre este
+                    link do Asaas em uma nova aba. Deixe vazio para usar o modal
+                    Pix interno.
+                  </p>
+                </div>
+
+                {settingsFeedback && (
+                  <div
+                    role={
+                      settingsFeedback.type === 'error' ? 'alert' : 'status'
+                    }
+                    data-testid="settings-feedback"
+                    className={`rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-start gap-2 ${
+                      settingsFeedback.type === 'success'
+                        ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80] border border-[#16A34A]/40'
+                        : 'bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] border border-[#FC2E5E]/40'
+                    }`}
+                  >
+                    {settingsFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    )}
+                    <span>{settingsFeedback.message}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  data-testid="save-settings-button"
+                  disabled={savingSettings || !isSupabaseReady}
+                  className="w-full min-h-[48px] rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                >
+                  {savingSettings ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      Salvando...
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-5 h-5" />
+                      Salvar Configurações
+                    </>
+                  )}
+                </button>
+              </form>
+            </section>
+
+            {/* Live Preview of the Public Passe Pix Card */}
+            <aside className="lg:col-span-5 rounded-3xl overflow-hidden bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-sm">
+              <div className="bg-gradient-to-br from-[#005EB2] via-[#0B2A5B] to-[#08142B] dark:from-[#162C52] dark:via-[#112240] dark:to-[#0B1A33] p-5 text-white">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-white/70 mb-2">
+                  Pré-visualização ao vivo (Passe Pix)
+                </p>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#FBD705]">
+                  <Crown className="w-3.5 h-3.5 shrink-0" />
+                  <span>{previewBadge}</span>
+                </div>
+                <h3 className="mt-1.5 font-display text-xl font-bold leading-tight text-white">
+                  Acesso Completo por {previewDurationLabel}!
+                </h3>
+                <p className="mt-1.5 text-xs font-bold text-[#FBD705]">
+                  Apenas {previewFormattedPrice} no Pix • Sem mensalidade e sem
+                  cartão preso!
+                </p>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] p-3.5 flex items-center justify-between gap-3 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]">
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#005EB2] dark:text-[#FBD705]">
+                      {previewFrequency}
+                    </p>
+                    <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] mt-0.5">
+                      {previewMonthlyText}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-display text-xl font-bold text-[#022359] dark:text-[#FBD705] tabular-nums leading-none">
+                      {previewFormattedPrice}
+                    </p>
+                    <p className="text-[11px] font-bold text-[#022359]/65 dark:text-[#94A3B8] mt-0.5">
+                      por {previewDurationLabel}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#FBD705] text-[#08142B] font-display font-bold text-sm flex items-center justify-center gap-2 shadow-xs">
+                  <QrCode className="w-4 h-4 text-[#005EB2] shrink-0" />
+                  <span>GERAR PIX • {previewFormattedPrice}</span>
+                  {previewAsaasCheck.valid && previewAsaasCheck.normalized && (
+                    <ExternalLink className="w-3.5 h-3.5 text-[#08142B]/70 shrink-0" />
+                  )}
+                </div>
+
+                <p className="text-[11px] font-semibold text-center text-[#022359]/65 dark:text-[#94A3B8]">
+                  {previewAsaasCheck.valid && previewAsaasCheck.normalized
+                    ? 'Ação do botão: abre o link do Asaas em nova aba.'
+                    : 'Ação do botão: abre o modal Pix interno.'}
+                </p>
+              </div>
+            </aside>
+          </div>
+        );
+      })()}
     </div>
   );
 };
