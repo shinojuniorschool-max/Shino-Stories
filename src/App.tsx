@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { LogIn, Moon, Sun, UserCheck } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Loader2, LogIn, Moon, Sun, UserCheck } from 'lucide-react';
 import type {
   AppTab,
   CategoryFilter,
@@ -14,6 +14,7 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import {
   storageService,
   type StudentLoginResult,
+  type UpdateStoryInput,
   type UploadStoryInput,
 } from './services/storageService';
 import {
@@ -32,7 +33,9 @@ import { PassView } from './components/PassView';
 import { AdminView } from './components/AdminView';
 import { LockedStoryModal } from './components/LockedStoryModal';
 import { AccountModal } from './components/AccountModal';
-import { StoryReader } from './components/StoryReader';
+const StoryReader = lazy(() =>
+  import('./components/StoryReader').then((m) => ({ default: m.StoryReader }))
+);
 
 function ShinoStoryAppShell() {
   const { isDark, toggleTheme } = useTheme();
@@ -195,6 +198,12 @@ function ShinoStoryAppShell() {
     setStories((prev) => [created, ...prev]);
   };
 
+  const handleUpdateStory = async (story: Story, input: UpdateStoryInput) => {
+    const updated = await storageService.updateStory(story, input);
+    setStories((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setReadingStory((prev) => (prev && prev.id === updated.id ? updated : prev));
+  };
+
   const handleToggleStoryAccess = async (storyId: string) => {
     const target = stories.find((s) => s.id === storyId);
     if (!target) return;
@@ -285,9 +294,9 @@ function ShinoStoryAppShell() {
   };
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden box-border flex flex-col bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] transition-colors duration-200">
+    <div className="min-h-screen-safe w-full max-w-full overflow-x-hidden box-border flex flex-col bg-[#E7F1F9] dark:bg-[linear-gradient(180deg,#0B1A33_0%,#08142B_340px,#08142B_100%)] text-[#022359] dark:text-[#F1F5F9] transition-colors duration-200">
       {/* Compact Sticky Mobile-First Top App Bar */}
-      <header className="sticky top-0 z-30 h-[58px] w-full max-w-full overflow-x-hidden bg-white/95 dark:bg-[#011536]/95 backdrop-blur-md border-b border-[#C4DCF2] dark:border-[#005EB2]/50">
+      <header className="sticky top-0 z-30 h-[58px] w-full max-w-full overflow-x-hidden bg-white/95 dark:bg-[#071124]/90 backdrop-blur-md border-b border-[#C4DCF2] dark:border-white/[0.08]">
         <div className="w-full max-w-6xl mx-auto h-full px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3 box-border">
           <button
             type="button"
@@ -316,8 +325,8 @@ function ShinoStoryAppShell() {
               title={studentSession ? 'Minha Conta' : 'Entrar'}
               className={`min-h-[38px] min-w-[38px] sm:min-h-[42px] px-2 sm:px-3.5 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap active:scale-95 transition-all shrink-0 ${
                 studentSession
-                  ? 'bg-[#FBD705] text-[#022359] shadow-xs hover:bg-[#ffe135]'
-                  : 'bg-[#005EB2] text-white hover:bg-[#004c91] shadow-xs'
+                  ? 'bg-[#FBD705] text-[#08142B] shadow-xs hover:bg-[#ffe135]'
+                  : 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white hover:bg-[#004c91] dark:hover:bg-[#257BE6] shadow-xs'
               }`}
             >
               {studentSession ? (
@@ -348,7 +357,7 @@ function ShinoStoryAppShell() {
               title={
                 isDark ? 'Mudar para Modo Claro' : 'Mudar para Modo Escuro'
               }
-              className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] px-2 sm:px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 text-[#022359] dark:text-[#FBD705] inline-flex items-center justify-center gap-1.5 font-bold text-xs hover:border-[#005EB2] dark:hover:border-[#FBD705] active:scale-95 transition-all shrink-0"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[42px] sm:min-w-[42px] px-2 sm:px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] text-[#022359] dark:text-[#FBD705] inline-flex items-center justify-center gap-1.5 font-bold text-xs hover:border-[#005EB2] dark:hover:border-[#3B598A] active:scale-95 transition-all shrink-0"
             >
               {isDark ? (
                 <>
@@ -375,7 +384,7 @@ function ShinoStoryAppShell() {
             {[1, 2, 3, 4].map((i) => (
               <div
                 key={i}
-                className="aspect-[3/4] rounded-2xl bg-white/60 dark:bg-[#011536]/80 animate-pulse border border-[#C4DCF2] dark:border-[#005EB2]/30"
+                className="aspect-[3/4] rounded-2xl bg-white/60 dark:bg-[#112240] animate-pulse border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]"
               />
             ))}
           </div>
@@ -421,6 +430,7 @@ function ShinoStoryAppShell() {
                 categories={categories}
                 students={students}
                 onUploadPdfStory={handleUploadPdfStory}
+                onUpdateStory={handleUpdateStory}
                 onToggleStoryAccess={handleToggleStoryAccess}
                 onDeleteStory={handleDeleteStory}
                 onPreviewStory={(story) => setReadingStory(story)}
@@ -466,12 +476,23 @@ function ShinoStoryAppShell() {
         }}
       />
 
-      {/* Fullscreen-Capable Storybook & PDF Reader */}
+      {/* Fullscreen-Capable Storybook & PDF Reader (lazy-loaded on demand) */}
       {readingStory && (
-        <StoryReader
-          story={readingStory}
-          onClose={() => setReadingStory(null)}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 min-h-screen-safe flex flex-col items-center justify-center gap-3 bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9]">
+              <Loader2 className="w-9 h-9 animate-spin text-[#1D6FD6] dark:text-[#FBD705]" />
+              <p className="font-display font-bold text-base">
+                Abrindo leitor de gibi...
+              </p>
+            </div>
+          }
+        >
+          <StoryReader
+            story={readingStory}
+            onClose={() => setReadingStory(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

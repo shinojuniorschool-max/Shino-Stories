@@ -48,7 +48,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     if (themeColorMeta) {
       themeColorMeta.setAttribute(
         'content',
-        theme === 'dark' ? '#011536' : '#FFFFFF'
+        theme === 'dark' ? '#071124' : '#FFFFFF'
       );
     }
   }, [theme]);

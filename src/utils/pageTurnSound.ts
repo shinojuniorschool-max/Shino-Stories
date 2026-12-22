@@ -78,20 +78,23 @@ export function computePaperEnvelopeGain(progress: number): number {
   return Math.max(0, tail);
 }
 
+function resolveStorage(storage?: StorageLike | null): StorageLike | null {
+  if (storage !== undefined) return storage;
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads saved page-turn sound preference. Defaults to true (enabled) when unset or invalid.
  */
 export function loadPageTurnSoundPreference(storage?: StorageLike | null): boolean {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window !== 'undefined'
-      ? window.localStorage
-      : null;
-
-  if (!target) return true;
-
   try {
+    const target = resolveStorage(storage);
+    if (!target) return true;
     const raw = target.getItem(PAGE_TURN_SOUND_STORAGE_KEY);
     if (raw === null) return true;
     const normalized = raw.trim().toLowerCase();
@@ -111,16 +114,9 @@ export function savePageTurnSoundPreference(
   enabled: boolean,
   storage?: StorageLike | null
 ): void {
-  const target =
-    storage !== undefined
-      ? storage
-      : typeof window !== 'undefined'
-      ? window.localStorage
-      : null;
-
-  if (!target) return;
-
   try {
+    const target = resolveStorage(storage);
+    if (!target) return;
     target.setItem(PAGE_TURN_SOUND_STORAGE_KEY, enabled ? 'true' : 'false');
   } catch {
     // Ignore storage quota or private browsing errors
@@ -132,22 +128,26 @@ let sharedAudioContext: AudioContext | null = null;
 let cachedNoiseBuffer: AudioBuffer | null = null;
 
 function getAudioContextConstructor(): (new () => AudioContext) | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as Window & {
-    AudioContext?: new () => AudioContext;
-    webkitAudioContext?: new () => AudioContext;
-  };
-  return win.AudioContext ?? win.webkitAudioContext ?? null;
+  try {
+    if (typeof window === 'undefined') return null;
+    const win = window as Window & {
+      AudioContext?: new () => AudioContext;
+      webkitAudioContext?: new () => AudioContext;
+    };
+    return win.AudioContext ?? win.webkitAudioContext ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function getOrCreateAudioContext(): AudioContext | null {
-  if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
-    return sharedAudioContext;
-  }
-  const AudioCtx = getAudioContextConstructor();
-  if (!AudioCtx) return null;
-
   try {
+    if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
+      return sharedAudioContext;
+    }
+    const AudioCtx = getAudioContextConstructor();
+    if (!AudioCtx) return null;
+
     sharedAudioContext = new AudioCtx();
     return sharedAudioContext;
   } catch {
@@ -187,10 +187,17 @@ function getOrCreateNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBu
  * Call inside a user click/touch handler to ensure AudioContext is unlocked for future flips.
  */
 export function unlockPageTurnAudio(): void {
-  const ctx = getOrCreateAudioContext();
-  if (!ctx) return;
-  if (ctx.state === 'suspended') {
-    ctx.resume().catch(() => undefined);
+  try {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      const maybePromise = ctx.resume();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => undefined);
+      }
+    }
+  } catch {
+    // Never throw on restricted WebViews or older Safari
   }
 }
 
@@ -199,81 +206,89 @@ export function unlockPageTurnAudio(): void {
  * Safe to invoke on any user gesture; silently no-ops if blocked or unsupported.
  */
 export function playPageTurnSound(direction: PageTurnDirection = 'next'): void {
-  const ctx = getOrCreateAudioContext();
-  if (!ctx) return;
+  try {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
 
-  const triggerPlayback = () => {
-    if (ctx.state !== 'running') return;
+    const triggerPlayback = () => {
+      try {
+        if (ctx.state !== 'running') return;
 
-    try {
-      const profile = getPageTurnAcousticProfile(direction);
-      const now = ctx.currentTime;
-      const duration = profile.durationSec;
+        const profile = getPageTurnAcousticProfile(direction);
+        const now = ctx.currentTime;
+        const duration = profile.durationSec;
 
-      const source = ctx.createBufferSource();
-      source.buffer = getOrCreateNoiseBuffer(ctx, 0.26);
+        const source = ctx.createBufferSource();
+        source.buffer = getOrCreateNoiseBuffer(ctx, 0.26);
 
-      // Sweeping bandpass filter simulates air brushing across a turning comic page
-      const bandpass = ctx.createBiquadFilter();
-      bandpass.type = 'bandpass';
-      bandpass.Q.setValueAtTime(profile.qFactor, now);
-      bandpass.frequency.setValueAtTime(profile.startFreqHz, now);
-      bandpass.frequency.exponentialRampToValueAtTime(
-        profile.peakFreqHz,
-        now + duration * 0.42
-      );
-      bandpass.frequency.exponentialRampToValueAtTime(
-        profile.endFreqHz,
-        now + duration
-      );
+        // Sweeping bandpass filter simulates air brushing across a turning comic page
+        const bandpass = ctx.createBiquadFilter();
+        bandpass.type = 'bandpass';
+        bandpass.Q.setValueAtTime(profile.qFactor, now);
+        bandpass.frequency.setValueAtTime(profile.startFreqHz, now);
+        bandpass.frequency.exponentialRampToValueAtTime(
+          profile.peakFreqHz,
+          now + duration * 0.42
+        );
+        bandpass.frequency.exponentialRampToValueAtTime(
+          profile.endFreqHz,
+          now + duration
+        );
 
-      // Gentle lowpass filter removes any brittle top-end static
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = 'lowpass';
-      lowpass.frequency.setValueAtTime(profile.lowpassHz, now);
+        // Gentle lowpass filter removes any brittle top-end static
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.setValueAtTime(profile.lowpassHz, now);
 
-      // Soft master gain envelope
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(profile.peakGain, now + 0.032);
-      gain.gain.exponentialRampToValueAtTime(
-        profile.peakGain * 0.45,
-        now + duration * 0.65
-      );
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        // Soft master gain envelope
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(profile.peakGain, now + 0.032);
+        gain.gain.exponentialRampToValueAtTime(
+          profile.peakGain * 0.45,
+          now + duration * 0.65
+        );
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
-      source.connect(bandpass);
-      bandpass.connect(lowpass);
-      lowpass.connect(gain);
-      gain.connect(ctx.destination);
+        source.connect(bandpass);
+        bandpass.connect(lowpass);
+        lowpass.connect(gain);
+        gain.connect(ctx.destination);
 
-      source.onended = () => {
-        try {
-          source.disconnect();
-          bandpass.disconnect();
-          lowpass.disconnect();
-          gain.disconnect();
-        } catch {
-          // Ignore disconnect errors
-        }
-      };
+        source.onended = () => {
+          try {
+            source.disconnect();
+            bandpass.disconnect();
+            lowpass.disconnect();
+            gain.disconnect();
+          } catch {
+            // Ignore disconnect errors
+          }
+        };
 
-      source.start(now);
-      source.stop(now + duration + 0.015);
-    } catch {
-      // Never interrupt page navigation if Web Audio fails or device is restricted
-    }
-  };
+        source.start(now);
+        source.stop(now + duration + 0.015);
+      } catch {
+        // Never interrupt page navigation if Web Audio fails or device is restricted
+      }
+    };
 
-  if (ctx.state === 'suspended') {
-    ctx
-      .resume()
-      .then(() => {
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      const maybePromise = ctx.resume();
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise
+          .then(() => {
+            triggerPlayback();
+          })
+          .catch(() => undefined);
+      } else {
         triggerPlayback();
-      })
-      .catch(() => undefined);
-    return;
-  }
+      }
+      return;
+    }
 
-  triggerPlayback();
+    triggerPlayback();
+  } catch {
+    // Safely no-op if Web Audio API is unavailable or restricted
+  }
 }

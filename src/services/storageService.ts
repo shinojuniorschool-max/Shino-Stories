@@ -15,6 +15,10 @@ import {
   slugifyFilename,
 } from '../utils/accessRules';
 import {
+  buildAudioStoragePath,
+  isValidAudioUrl,
+} from '../utils/audioHelpers';
+import {
   COMICS_BUCKET,
   getSupabaseClient,
   isSupabaseConfigured,
@@ -25,9 +29,9 @@ import {
  * Storage Service Layer — Shino Stories (Supabase)
  * =====================================================================
  * Conectado diretamente ao Supabase:
- *  - Bucket Storage público: "comics" (PDFs + capas da Página 1)
+ *  - Bucket Storage público: "comics" (PDFs + capas da Página 1 + áudios MP3 em audios/)
  *  - Tabela "categories": id, name, created_at
- *  - Tabela "stories": id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at
+ *  - Tabela "stories": id, title, category, age_range, is_free, pdf_url, cover_url, audio_url, page_count, created_at
  *  - Tabela "students": id, email, name, has_pass, created_at
  */
 
@@ -39,6 +43,16 @@ export interface UploadStoryInput {
   pageCount: number;
   pdfFile: File;
   coverBlob: Blob;
+  audioFile?: File | null;
+}
+
+export interface UpdateStoryInput {
+  title: string;
+  category: string;
+  ageRange: AgeRange;
+  isFree: boolean;
+  audioFile?: File | null;
+  removeAudio?: boolean;
 }
 
 export type StudentLoginResult =
@@ -55,8 +69,19 @@ interface StoryRow {
   is_free: boolean | null;
   pdf_url: string | null;
   cover_url: string | null;
+  audio_url?: string | null;
   page_count: number | null;
   created_at: string | null;
+}
+
+const STORY_SELECT_WITH_AUDIO =
+  'id, title, category, age_range, is_free, pdf_url, cover_url, audio_url, page_count, created_at';
+const STORY_SELECT_LEGACY =
+  'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at';
+
+function isMissingAudioColumnError(error: { message?: string } | null): boolean {
+  const msg = (error?.message ?? '').toLowerCase();
+  return msg.includes('audio_url') && (msg.includes('column') || msg.includes('schema'));
 }
 
 interface CategoryRow {
@@ -89,6 +114,7 @@ function mapStoryRow(row: StoryRow): Story {
     accessType: isFree ? 'gratis' : 'exclusivo',
     pdfUrl: row.pdf_url ?? '',
     coverUrl: row.cover_url ?? '',
+    audioUrl: isValidAudioUrl(row.audio_url) ? row.audio_url!.trim() : null,
     pageCount: Math.max(1, Number(row.page_count) || 1),
     createdAt: row.created_at ?? new Date().toISOString(),
   };
@@ -118,6 +144,7 @@ export interface IStorageService {
   // Stories & Supabase Storage ("comics" bucket)
   loadStories(): Promise<Story[]>;
   uploadPdfStory(input: UploadStoryInput): Promise<Story>;
+  updateStory(story: Story, input: UpdateStoryInput): Promise<Story>;
   updateStoryAccess(storyId: string, isFree: boolean): Promise<Story>;
   deleteStory(story: Story): Promise<void>;
 
@@ -161,18 +188,27 @@ export const storageService: IStorageService = {
     const supabase = getSupabaseClient();
     if (!supabase) return [];
 
-    const { data, error } = await supabase
+    const first = await supabase
       .from('stories')
-      .select(
-        'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at'
-      )
+      .select(STORY_SELECT_WITH_AUDIO)
       .order('created_at', { ascending: false });
 
-    if (error) {
-      throw new Error(`Erro ao carregar histórias: ${error.message}`);
+    if (first.error && isMissingAudioColumnError(first.error)) {
+      const fallback = await supabase
+        .from('stories')
+        .select(STORY_SELECT_LEGACY)
+        .order('created_at', { ascending: false });
+      if (fallback.error) {
+        throw new Error(`Erro ao carregar histórias: ${fallback.error.message}`);
+      }
+      return ((fallback.data ?? []) as StoryRow[]).map(mapStoryRow);
     }
 
-    return ((data ?? []) as StoryRow[]).map(mapStoryRow);
+    if (first.error) {
+      throw new Error(`Erro ao carregar histórias: ${first.error.message}`);
+    }
+
+    return ((first.data ?? []) as StoryRow[]).map(mapStoryRow);
   },
 
   async uploadPdfStory(input: UploadStoryInput): Promise<Story> {
@@ -181,6 +217,7 @@ export const storageService: IStorageService = {
     const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const pdfPath = `pdfs/${slug}-${stamp}.pdf`;
     const coverPath = `covers/${slug}-${stamp}.jpg`;
+    const uploadedPaths: string[] = [];
 
     // 1. Upload PDF file to public "comics" bucket
     const { error: pdfUploadError } = await supabase.storage
@@ -196,6 +233,7 @@ export const storageService: IStorageService = {
         `Erro ao enviar o PDF para o Storage (${COMICS_BUCKET}): ${pdfUploadError.message}`
       );
     }
+    uploadedPaths.push(pdfPath);
 
     // 2. Upload Page 1 JPEG cover to public "comics" bucket
     const { error: coverUploadError } = await supabase.storage
@@ -207,11 +245,37 @@ export const storageService: IStorageService = {
       });
 
     if (coverUploadError) {
-      // Roll back PDF upload so orphaned files are not left behind
-      await supabase.storage.from(COMICS_BUCKET).remove([pdfPath]);
+      await supabase.storage.from(COMICS_BUCKET).remove(uploadedPaths);
       throw new Error(
         `Erro ao enviar a capa para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
       );
+    }
+    uploadedPaths.push(coverPath);
+
+    // 3. Optional MP3 narration audio upload to "comics" bucket (folder audios/)
+    let audioPublicUrl: string | null = null;
+    if (input.audioFile) {
+      const audioPath = buildAudioStoragePath(input.title, stamp);
+      const { error: audioUploadError } = await supabase.storage
+        .from(COMICS_BUCKET)
+        .upload(audioPath, input.audioFile, {
+          contentType: 'audio/mpeg',
+          cacheControl: '3600',
+          upsert: false,
+        });
+
+      if (audioUploadError) {
+        await supabase.storage.from(COMICS_BUCKET).remove(uploadedPaths);
+        throw new Error(
+          `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
+        );
+      }
+      uploadedPaths.push(audioPath);
+
+      const { data: audioUrlData } = supabase.storage
+        .from(COMICS_BUCKET)
+        .getPublicUrl(audioPath);
+      audioPublicUrl = audioUrlData.publicUrl;
     }
 
     const { data: pdfUrlData } = supabase.storage
@@ -221,56 +285,177 @@ export const storageService: IStorageService = {
       .from(COMICS_BUCKET)
       .getPublicUrl(coverPath);
 
-    // 3. Insert metadata row into "stories" table
-    const { data, error: insertError } = await supabase
+    const basePayload = {
+      title: input.title.trim(),
+      category: input.category,
+      age_range: input.ageRange,
+      is_free: input.isFree,
+      pdf_url: pdfUrlData.publicUrl,
+      cover_url: coverUrlData.publicUrl,
+      page_count: input.pageCount,
+    };
+
+    // 4. Insert metadata row into "stories" table (with optional audio_url)
+    let insertResult = await supabase
       .from('stories')
       .insert({
-        title: input.title.trim(),
-        category: input.category,
-        age_range: input.ageRange,
-        is_free: input.isFree,
-        pdf_url: pdfUrlData.publicUrl,
-        cover_url: coverUrlData.publicUrl,
-        page_count: input.pageCount,
+        ...basePayload,
+        audio_url: audioPublicUrl,
       })
-      .select(
-        'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at'
-      )
+      .select(STORY_SELECT_WITH_AUDIO)
       .single();
 
-    if (insertError || !data) {
-      // Roll back both uploaded storage objects if DB insert fails
-      await supabase.storage.from(COMICS_BUCKET).remove([pdfPath, coverPath]);
+    if (
+      insertResult.error &&
+      isMissingAudioColumnError(insertResult.error) &&
+      !audioPublicUrl
+    ) {
+      // Allow publishing without audio if the optional audio_url column hasn't been created yet
+      insertResult = await supabase
+        .from('stories')
+        .insert(basePayload)
+        .select(STORY_SELECT_LEGACY)
+        .single();
+    }
+
+    if (insertResult.error || !insertResult.data) {
+      await supabase.storage.from(COMICS_BUCKET).remove(uploadedPaths);
+      if (isMissingAudioColumnError(insertResult.error)) {
+        throw new Error(
+          'A coluna opcional "audio_url" (text) ainda não existe na tabela "stories" do Supabase. Adicione a coluna no Supabase para salvar narrações em MP3.'
+        );
+      }
       throw new Error(
         `Erro ao salvar história na tabela stories: ${
-          insertError?.message ?? 'resposta vazia'
+          insertResult.error?.message ?? 'resposta vazia'
         }`
       );
     }
 
-    return mapStoryRow(data as StoryRow);
+    return mapStoryRow(insertResult.data as StoryRow);
+  },
+
+  async updateStory(story: Story, input: UpdateStoryInput): Promise<Story> {
+    const supabase = requireSupabaseClient();
+    let newAudioPath: string | null = null;
+    let nextAudioUrl: string | null | undefined = undefined;
+    const oldAudioPath = extractStoragePathFromPublicUrl(
+      story.audioUrl,
+      COMICS_BUCKET
+    );
+
+    // 1. Upload replacement MP3 if provided
+    if (input.audioFile) {
+      const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      newAudioPath = buildAudioStoragePath(input.title || story.title, stamp);
+      const { error: audioUploadError } = await supabase.storage
+        .from(COMICS_BUCKET)
+        .upload(newAudioPath, input.audioFile, {
+          contentType: 'audio/mpeg',
+          cacheControl: '3600',
+          upsert: false,
+        });
+
+      if (audioUploadError) {
+        throw new Error(
+          `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
+        );
+      }
+
+      const { data: audioUrlData } = supabase.storage
+        .from(COMICS_BUCKET)
+        .getPublicUrl(newAudioPath);
+      nextAudioUrl = audioUrlData.publicUrl;
+    } else if (input.removeAudio) {
+      nextAudioUrl = null;
+    }
+
+    const baseUpdate: Record<string, unknown> = {
+      title: input.title.trim(),
+      category: input.category,
+      age_range: input.ageRange,
+      is_free: input.isFree,
+    };
+
+    const updatePayload =
+      nextAudioUrl !== undefined
+        ? { ...baseUpdate, audio_url: nextAudioUrl }
+        : baseUpdate;
+
+    let updateResult = await supabase
+      .from('stories')
+      .update(updatePayload)
+      .eq('id', story.id)
+      .select(STORY_SELECT_WITH_AUDIO)
+      .single();
+
+    if (
+      updateResult.error &&
+      isMissingAudioColumnError(updateResult.error) &&
+      nextAudioUrl === undefined
+    ) {
+      updateResult = await supabase
+        .from('stories')
+        .update(baseUpdate)
+        .eq('id', story.id)
+        .select(STORY_SELECT_LEGACY)
+        .single();
+    }
+
+    if (updateResult.error || !updateResult.data) {
+      if (newAudioPath) {
+        await supabase.storage.from(COMICS_BUCKET).remove([newAudioPath]);
+      }
+      if (isMissingAudioColumnError(updateResult.error)) {
+        throw new Error(
+          'A coluna opcional "audio_url" (text) ainda não existe na tabela "stories" do Supabase. Adicione a coluna no Supabase para salvar narrações em MP3.'
+        );
+      }
+      throw new Error(
+        `Erro ao atualizar história: ${
+          updateResult.error?.message ?? 'registro não encontrado'
+        }`
+      );
+    }
+
+    // Remove replaced or deleted MP3 file from Storage cleanly (best-effort)
+    if (oldAudioPath && (newAudioPath || input.removeAudio)) {
+      await supabase.storage
+        .from(COMICS_BUCKET)
+        .remove([oldAudioPath])
+        .catch(() => undefined);
+    }
+
+    return mapStoryRow(updateResult.data as StoryRow);
   },
 
   async updateStoryAccess(storyId: string, isFree: boolean): Promise<Story> {
     const supabase = requireSupabaseClient();
-    const { data, error } = await supabase
+    let result = await supabase
       .from('stories')
       .update({ is_free: isFree })
       .eq('id', storyId)
-      .select(
-        'id, title, category, age_range, is_free, pdf_url, cover_url, page_count, created_at'
-      )
+      .select(STORY_SELECT_WITH_AUDIO)
       .single();
 
-    if (error || !data) {
+    if (result.error && isMissingAudioColumnError(result.error)) {
+      result = await supabase
+        .from('stories')
+        .update({ is_free: isFree })
+        .eq('id', storyId)
+        .select(STORY_SELECT_LEGACY)
+        .single();
+    }
+
+    if (result.error || !result.data) {
       throw new Error(
         `Erro ao atualizar tipo de acesso da história: ${
-          error?.message ?? 'registro não encontrado'
+          result.error?.message ?? 'registro não encontrado'
         }`
       );
     }
 
-    return mapStoryRow(data as StoryRow);
+    return mapStoryRow(result.data as StoryRow);
   },
 
   async deleteStory(story: Story): Promise<void> {
@@ -288,10 +473,11 @@ export const storageService: IStorageService = {
       );
     }
 
-    // 2. Remove associated PDF and cover image from "comics" bucket
+    // 2. Remove associated PDF, cover image, and optional MP3 audio from "comics" bucket
     const pathsToRemove = [
       extractStoragePathFromPublicUrl(story.pdfUrl, COMICS_BUCKET),
       extractStoragePathFromPublicUrl(story.coverUrl, COMICS_BUCKET),
+      extractStoragePathFromPublicUrl(story.audioUrl, COMICS_BUCKET),
     ].filter((p): p is string => Boolean(p));
 
     if (pathsToRemove.length > 0) {

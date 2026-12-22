@@ -26,6 +26,7 @@ export interface Story {
   accessType: AccessType;
   pdfUrl: string;
   coverUrl: string;
+  audioUrl?: string | null;
   pageCount: number;
   createdAt: string;
 }

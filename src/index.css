@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (.dark &);
 
 @theme {
   --font-display: "Fredoka", ui-rounded, system-ui, sans-serif;
@@ -19,6 +19,7 @@
   #root {
     max-width: 100%;
     overflow-x: hidden;
+    min-height: 100vh;
   }
 
   html {
@@ -29,6 +30,20 @@
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+}
+
+/* Viewport height helper with 100vh fallback strictly before 100dvh for Safari 13–15 & Android Chrome 80+ */
+.min-h-screen-safe {
+  min-height: 100vh;
+}
+
+@supports (min-height: 100dvh) {
+  html,
+  body,
+  #root,
+  .min-h-screen-safe {
+    min-height: 100dvh;
   }
 }
 
@@ -80,5 +95,6 @@
 }
 
 .pb-safe {
+  padding-bottom: 0.5rem;
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }

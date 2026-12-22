@@ -74,10 +74,17 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      target: ['es2018', 'safari13', 'chrome80'],
+      cssTarget: ['chrome80', 'safari13'],
+    },
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      esbuildOptions: {
+        target: 'es2018',
+      },
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

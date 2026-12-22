@@ -56,7 +56,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({ compact = false }) => {
           </span>
         </div>
         {!compact && (
-          <span className="mt-0.5 text-[10px] sm:text-[11px] font-semibold tracking-tight text-[#022359]/75 dark:text-[#E7F1F9]/75 truncate">
+          <span className="mt-0.5 text-[10px] sm:text-[11px] font-semibold tracking-tight text-[#022359]/75 dark:text-[#94A3B8] truncate">
             Shino School • Improve your life!
           </span>
         )}

@@ -26,7 +26,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <nav
       aria-label="Navegação principal"
-      className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#011536]/95 backdrop-blur-md border-t border-[#C4DCF2] dark:border-[#005EB2]/50 pb-safe"
+      className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#071124]/90 backdrop-blur-md border-t border-[#C4DCF2] dark:border-white/[0.08] pb-safe"
     >
       <div className="max-w-3xl mx-auto grid grid-cols-3 h-[60px] px-1">
         {NAV_ITEMS.map((item) => {
@@ -40,8 +40,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               aria-current={active ? 'page' : undefined}
               className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl mx-1 my-1 transition-colors duration-150 whitespace-nowrap ${
                 active
-                  ? 'text-[#005EB2] dark:text-[#FBD705] bg-[#E7F1F9] dark:bg-[#022359]'
-                  : 'text-[#022359]/65 dark:text-[#E7F1F9]/65 hover:text-[#022359] dark:hover:text-[#E7F1F9]'
+                  ? 'text-[#005EB2] dark:text-[#FBD705] bg-[#E7F1F9] dark:bg-[#112240]'
+                  : 'text-[#022359]/65 dark:text-[#94A3B8] hover:text-[#022359] dark:hover:text-[#F1F5F9]'
               }`}
             >
               {active && (

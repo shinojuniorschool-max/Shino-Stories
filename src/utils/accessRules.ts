@@ -289,14 +289,40 @@ export function validateAdminPin(
 
 /**
  * Computes a salted SHA-256 hex digest for storing a personal fallback PIN without plaintext.
+ * Falls back to a deterministic salted hash if crypto.subtle is unavailable (e.g. older WebViews or HTTP LAN).
  */
 export async function hashAdminPin(pin: string): Promise<string> {
   const normalized = `shino-stories-admin-v1:${pin.trim()}`;
-  const bytes = new TextEncoder().encode(normalized);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  try {
+    if (
+      typeof crypto !== 'undefined' &&
+      crypto.subtle &&
+      typeof crypto.subtle.digest === 'function' &&
+      typeof TextEncoder !== 'undefined'
+    ) {
+      const bytes = new TextEncoder().encode(normalized);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fall through to pure JS fallback hash
+  }
+
+  // Deterministic 64-bit FNV-1a-style fallback (two 32-bit lanes) for legacy/non-secure contexts
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `legacy-${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0)
+    .toString(16)
+    .padStart(8, '0')}`;
 }
 
 /**

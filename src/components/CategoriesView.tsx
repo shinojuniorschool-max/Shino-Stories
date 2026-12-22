@@ -116,21 +116,21 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
   return (
     <div className="space-y-5 pb-8">
       <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#E7F1F9]">
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#F1F5F9]">
           Categorias
         </h1>
-        <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#E7F1F9]/80">
+        <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8]">
           Escolha um tema educativo para explorar os gibis da Shino School.
         </p>
       </div>
 
       {categories.length === 0 ? (
-        <div className="rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50 p-8 text-center">
-          <BookOpen className="w-10 h-10 mx-auto text-[#005EB2] dark:text-[#FBD705] opacity-75" />
-          <h2 className="mt-3 font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+        <div className="rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-8 text-center">
+          <BookOpen className="w-10 h-10 mx-auto text-[#005EB2] dark:text-[#FBD705] opacity-80" />
+          <h2 className="mt-3 font-display text-lg font-bold text-[#022359] dark:text-[#F1F5F9]">
             Nenhuma categoria cadastrada
           </h2>
-          <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75">
+          <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8]">
             Adicione novas categorias pelo Painel Admin para organizar os gibis.
           </p>
         </div>
@@ -146,7 +146,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                 key={category.id}
                 type="button"
                 onClick={() => onChooseCategory(category.name)}
-                className="group text-left rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50 p-5 flex items-center gap-4 shadow-sm hover:shadow-md hover:border-[#005EB2] dark:hover:border-[#FBD705] active:scale-[0.99] transition-all"
+                className="group text-left rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 flex items-center gap-4 shadow-sm hover:shadow-lg hover:border-[#005EB2] dark:hover:border-[#3B598A] active:scale-[0.99] transition-all"
               >
                 <div
                   className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 ${style.accentBg} ${style.accentText}`}
@@ -156,12 +156,12 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9] truncate">
+                    <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#F1F5F9] truncate">
                       {category.name}
                     </h2>
-                    <ChevronRight className="w-5 h-5 text-[#022359]/45 dark:text-[#E7F1F9]/50 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                    <ChevronRight className="w-5 h-5 text-[#022359]/45 dark:text-[#94A3B8] group-hover:translate-x-0.5 transition-transform shrink-0" />
                   </div>
-                  <p className="mt-1 text-xs sm:text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75 leading-snug">
+                  <p className="mt-1 text-xs sm:text-sm text-[#022359]/75 dark:text-[#94A3B8] leading-snug">
                     {category.description || style.defaultDescription}
                   </p>
                   <p className="mt-2 text-xs font-extrabold text-[#005EB2] dark:text-[#FBD705] tabular-nums">

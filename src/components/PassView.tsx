@@ -68,9 +68,9 @@ export const PassView: React.FC<PassViewProps> = ({
   return (
     <div className="space-y-6 pb-8 max-w-2xl mx-auto">
       {/* Main Pass Hero Card */}
-      <section className="rounded-3xl overflow-hidden bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/60 shadow-lg">
+      <section className="rounded-3xl overflow-hidden bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-lg">
         {/* Top Brand Highlight Header */}
-        <div className="bg-gradient-to-br from-[#005EB2] via-[#022359] to-[#011536] p-6 sm:p-8 text-white">
+        <div className="bg-gradient-to-br from-[#005EB2] via-[#0B2A5B] to-[#08142B] dark:from-[#162C52] dark:via-[#112240] dark:to-[#0B1A33] p-6 sm:p-8 text-white dark:border-b dark:border-[rgba(148,163,184,0.14)]">
           <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
             <Crown className="w-4 h-4" />
             PASSE SHINO STORIES • Pix 6 Meses
@@ -110,14 +110,14 @@ export const PassView: React.FC<PassViewProps> = ({
         {/* Benefits + CTA */}
         <div className="p-6 sm:p-8 space-y-6">
           <div className="space-y-3">
-            <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+            <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#F1F5F9]">
               O que está incluído no Passe Shino Stories:
             </h2>
             <ul className="space-y-3">
               {PASS_BENEFITS.map((item) => (
                 <li
                   key={item}
-                  className="flex items-start gap-3 text-sm sm:text-base font-semibold text-[#022359]/90 dark:text-[#E7F1F9]/90"
+                  className="flex items-start gap-3 text-sm sm:text-base font-semibold text-[#022359]/90 dark:text-[#E2E8F0]"
                 >
                   <CheckCircle2 className="w-5 h-5 text-[#005EB2] dark:text-[#FBD705] shrink-0 mt-0.5" />
                   <span>{item}</span>
@@ -127,12 +127,12 @@ export const PassView: React.FC<PassViewProps> = ({
           </div>
 
           {/* Pricing highlight strip */}
-          <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] p-4 flex items-center justify-between gap-4 border border-[#C4DCF2] dark:border-[#005EB2]/45">
+          <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] p-4 flex items-center justify-between gap-4 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]">
             <div>
               <p className="text-xs font-extrabold uppercase tracking-wide text-[#005EB2] dark:text-[#FBD705]">
                 Pagamento único semestral
               </p>
-              <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75 mt-0.5">
+              <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] mt-0.5">
                 Menos de R$ 5,00 por mês para toda a família ler
               </p>
             </div>
@@ -140,7 +140,7 @@ export const PassView: React.FC<PassViewProps> = ({
               <p className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#FBD705] tabular-nums leading-none">
                 R$ 29,90
               </p>
-              <p className="text-[11px] font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 mt-0.5">
+              <p className="text-[11px] font-bold text-[#022359]/65 dark:text-[#94A3B8] mt-0.5">
                 por 6 meses
               </p>
             </div>
@@ -151,12 +151,12 @@ export const PassView: React.FC<PassViewProps> = ({
             <button
               type="button"
               onClick={() => setShowPixModal(true)}
-              className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all"
+              className="w-full min-h-[54px] px-6 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2.5 shadow-md transition-all"
             >
               <QrCode className="w-5 h-5 text-[#005EB2]" />
               GERAR PIX • R$ 29,90
             </button>
-            <p className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#022359]/70 dark:text-[#E7F1F9]/75 text-center">
+            <p className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#022359]/70 dark:text-[#94A3B8] text-center">
               <ShieldCheck className="w-4 h-4 text-[#005EB2] dark:text-[#FBD705] shrink-0" />
               Pagamento via Asaas • Liberação automática
             </p>
@@ -172,7 +172,7 @@ export const PassView: React.FC<PassViewProps> = ({
             onResetToFreeMode();
             setJustActivated(false);
           }}
-          className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/65 hover:text-[#FC2E5E] dark:hover:text-[#FC2E5E] hover:bg-white/60 dark:hover:bg-[#011536] inline-flex items-center gap-1.5 transition-colors"
+          className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] hover:text-[#FC2E5E] dark:hover:text-[#FC2E5E] hover:bg-white/60 dark:hover:bg-[#112240] inline-flex items-center gap-1.5 transition-colors"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           Voltar para Modo Gratuito
@@ -182,13 +182,13 @@ export const PassView: React.FC<PassViewProps> = ({
       {/* Asaas-Ready Pix Checkout Modal */}
       {showPixModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#011536]/80 backdrop-blur-sm p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#040B1A]/80 backdrop-blur-md p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="pix-modal-title"
         >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/60 shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
-            <div className="w-10 h-1.5 rounded-full bg-[#022359]/20 dark:bg-[#E7F1F9]/25 mx-auto mt-3 sm:hidden" />
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
+            <div className="w-10 h-1.5 rounded-full bg-[#022359]/20 dark:bg-[#94A3B8]/35 mx-auto mt-3 sm:hidden" />
 
             <div className="p-5 sm:p-6 space-y-5">
               <div className="flex items-start justify-between gap-3">
@@ -198,7 +198,7 @@ export const PassView: React.FC<PassViewProps> = ({
                   </p>
                   <h3
                     id="pix-modal-title"
-                    className="font-display text-xl font-bold text-[#022359] dark:text-[#E7F1F9] mt-0.5"
+                    className="font-display text-xl font-bold text-[#022359] dark:text-[#F1F5F9] mt-0.5"
                   >
                     Pague R$ 29,90 via Pix
                   </h3>
@@ -207,7 +207,7 @@ export const PassView: React.FC<PassViewProps> = ({
                   type="button"
                   onClick={() => setShowPixModal(false)}
                   aria-label="Fechar modal de pagamento Pix"
-                  className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 rounded-xl flex items-center justify-center text-[#022359]/70 dark:text-[#E7F1F9]/70 hover:bg-[#E7F1F9] dark:hover:bg-[#022359]"
+                  className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 rounded-xl flex items-center justify-center text-[#022359]/70 dark:text-[#94A3B8] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -262,7 +262,7 @@ export const PassView: React.FC<PassViewProps> = ({
                     <circle cx="10.5" cy="10.5" r="0.8" fill="#FBD705" />
                   </svg>
                 </div>
-                <p className="mt-2.5 text-xs font-bold text-[#022359]/75 dark:text-[#E7F1F9]/75 text-center">
+                <p className="mt-2.5 text-xs font-bold text-[#022359]/75 dark:text-[#94A3B8] text-center">
                   Escaneie com o app do seu banco ou copie o código Pix abaixo
                 </p>
               </div>
@@ -271,7 +271,7 @@ export const PassView: React.FC<PassViewProps> = ({
               <div className="space-y-2">
                 <label
                   htmlFor="pix-copy-code"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8]"
                 >
                   Pix Copia e Cola
                 </label>
@@ -281,12 +281,12 @@ export const PassView: React.FC<PassViewProps> = ({
                     type="text"
                     readOnly
                     value={pixCode}
-                    className="flex-1 min-w-0 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50 px-3 py-2.5 font-mono text-xs text-[#022359] dark:text-[#E7F1F9] focus:outline-none"
+                    className="flex-1 min-w-0 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] px-3 py-2.5 font-mono text-xs text-[#022359] dark:text-[#E2E8F0] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={handleCopyPix}
-                    className="min-h-[44px] px-3.5 rounded-xl bg-[#005EB2] hover:bg-[#004c91] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[#005EB2] dark:bg-[#1D6FD6] hover:bg-[#004c91] dark:hover:bg-[#257BE6] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors"
                   >
                     {copied ? (
                       <>
@@ -304,7 +304,7 @@ export const PassView: React.FC<PassViewProps> = ({
               </div>
 
               {/* Instant Test Approval Button */}
-              <div className="pt-1 border-t border-[#D5E6F6] dark:border-[#005EB2]/40 space-y-2">
+              <div className="pt-1 border-t border-[#D5E6F6] dark:border-[rgba(148,163,184,0.16)] space-y-2">
                 <button
                   type="button"
                   onClick={handleSimulateApproval}
@@ -313,7 +313,7 @@ export const PassView: React.FC<PassViewProps> = ({
                   <Sparkles className="w-5 h-5" />
                   Simular Pagamento Aprovado
                 </button>
-                <p className="text-[11px] font-semibold text-center text-[#022359]/65 dark:text-[#E7F1F9]/65">
+                <p className="text-[11px] font-semibold text-center text-[#022359]/65 dark:text-[#94A3B8]">
                   Modo de demonstração: libera imediatamente +6 meses de Passe Ativo para teste.
                 </p>
               </div>

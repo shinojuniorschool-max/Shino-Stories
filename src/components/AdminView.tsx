@@ -17,6 +17,7 @@ import {
   Pencil,
   Check,
   X,
+  Headphones,
 } from 'lucide-react';
 import type {
   AccessType,
@@ -26,7 +27,10 @@ import type {
   StoryCategory,
   StudentAccess,
 } from '../types/story';
-import type { UploadStoryInput } from '../services/storageService';
+import type {
+  UpdateStoryInput,
+  UploadStoryInput,
+} from '../services/storageService';
 import {
   canDeleteCategory,
   countStoriesByCategory,
@@ -39,6 +43,7 @@ import {
   validateCategoryName,
   validateNewAdminPin,
 } from '../utils/accessRules';
+import { validateMp3File } from '../utils/audioHelpers';
 import { extractPdfMetadataAndCover } from '../services/pdfService';
 import { StoryCoverArt } from './StoryCoverArt';
 
@@ -51,6 +56,7 @@ interface AdminViewProps {
   categories: CategoryItem[];
   students: StudentAccess[];
   onUploadPdfStory: (input: UploadStoryInput) => Promise<void>;
+  onUpdateStory: (story: Story, input: UpdateStoryInput) => Promise<void>;
   onToggleStoryAccess: (storyId: string) => Promise<void>;
   onDeleteStory: (story: Story) => Promise<void>;
   onPreviewStory: (story: Story) => void;
@@ -75,6 +81,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   categories,
   students,
   onUploadPdfStory,
+  onUpdateStory,
   onToggleStoryAccess,
   onDeleteStory,
   onPreviewStory,
@@ -116,6 +123,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [ageRange, setAgeRange] = useState<AgeRange>('5-7 anos');
   const [accessType, setAccessType] = useState<AccessType>('exclusivo');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedAudioFile, setSelectedAudioFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadFeedback, setUploadFeedback] = useState<{
     type: 'success' | 'error';
@@ -126,6 +134,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
   >(null);
   const [busyStoryId, setBusyStoryId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Edit Existing Story State (including optional MP3 narration upload/replace/remove)
+  const [editingStoryId, setEditingStoryId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editCategory, setEditCategory] = useState<StoryCategory>('');
+  const [editAgeRange, setEditAgeRange] = useState<AgeRange>('5-7 anos');
+  const [editAccessType, setEditAccessType] = useState<AccessType>('exclusivo');
+  const [editAudioFile, setEditAudioFile] = useState<File | null>(null);
+  const [editRemoveAudio, setEditRemoveAudio] = useState(false);
+  const [savingStoryEdit, setSavingStoryEdit] = useState(false);
+  const editAudioInputRef = useRef<HTMLInputElement | null>(null);
 
   // Dynamic Categories Management State
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -253,6 +273,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleAudioFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    setUploadFeedback(null);
+    if (!file) {
+      setSelectedAudioFile(null);
+      return;
+    }
+    const validationErr = validateMp3File(file);
+    if (validationErr) {
+      setSelectedAudioFile(null);
+      if (audioFileInputRef.current) {
+        audioFileInputRef.current.value = '';
+      }
+      setUploadFeedback({
+        type: 'error',
+        message: validationErr,
+      });
+      return;
+    }
+    setSelectedAudioFile(file);
+  };
+
+  const handleClearSelectedAudio = () => {
+    setSelectedAudioFile(null);
+    if (audioFileInputRef.current) {
+      audioFileInputRef.current.value = '';
+    }
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUploadFeedback(null);
@@ -286,6 +335,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const { pageCount, coverBlob } =
         await extractPdfMetadataAndCover(arrayBuffer);
 
+      const hadAudio = Boolean(selectedAudioFile);
+
       await onUploadPdfStory({
         title: title.trim(),
         category,
@@ -294,19 +345,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
         pageCount,
         pdfFile: selectedFile,
         coverBlob,
+        audioFile: selectedAudioFile,
       });
 
       const savedTitle = title.trim();
       setTitle('');
       setSelectedFile(null);
+      setSelectedAudioFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
+      }
+      if (audioFileInputRef.current) {
+        audioFileInputRef.current.value = '';
       }
       setUploadFeedback({
         type: 'success',
         message: `História "${savedTitle}" (${pageCount} ${
           pageCount === 1 ? 'página' : 'páginas'
-        }) publicada no Supabase com PDF e capa da Página 1!`,
+        }) publicada no Supabase com PDF, capa da Página 1${
+          hadAudio ? ' e narração em MP3' : ''
+        }!`,
       });
     } catch (err) {
       setUploadFeedback({
@@ -318,6 +376,94 @@ export const AdminView: React.FC<AdminViewProps> = ({
       });
     } finally {
       setUploading(false);
+    }
+  };
+
+  const startEditingStory = (story: Story) => {
+    setUploadFeedback(null);
+    setConfirmDeleteStoryId(null);
+    setEditingStoryId(story.id);
+    setEditTitle(story.title);
+    setEditCategory(story.category);
+    setEditAgeRange(story.ageRange);
+    setEditAccessType(story.accessType);
+    setEditAudioFile(null);
+    setEditRemoveAudio(false);
+    if (editAudioInputRef.current) {
+      editAudioInputRef.current.value = '';
+    }
+  };
+
+  const cancelEditingStory = () => {
+    setEditingStoryId(null);
+    setEditAudioFile(null);
+    setEditRemoveAudio(false);
+    if (editAudioInputRef.current) {
+      editAudioInputRef.current.value = '';
+    }
+  };
+
+  const handleEditAudioFileChange = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0] ?? null;
+    setUploadFeedback(null);
+    if (!file) {
+      setEditAudioFile(null);
+      return;
+    }
+    const validationErr = validateMp3File(file);
+    if (validationErr) {
+      setEditAudioFile(null);
+      if (editAudioInputRef.current) {
+        editAudioInputRef.current.value = '';
+      }
+      setUploadFeedback({
+        type: 'error',
+        message: validationErr,
+      });
+      return;
+    }
+    setEditAudioFile(file);
+    setEditRemoveAudio(false);
+  };
+
+  const handleSaveStoryEdit = async (story: Story) => {
+    setUploadFeedback(null);
+    if (!editTitle.trim()) {
+      setUploadFeedback({
+        type: 'error',
+        message: 'O título da história não pode ficar vazio.',
+      });
+      return;
+    }
+    setSavingStoryEdit(true);
+    setBusyStoryId(story.id);
+    try {
+      await onUpdateStory(story, {
+        title: editTitle.trim(),
+        category: editCategory || story.category,
+        ageRange: editAgeRange,
+        isFree: editAccessType === 'gratis',
+        audioFile: editAudioFile,
+        removeAudio: editRemoveAudio,
+      });
+      cancelEditingStory();
+      setUploadFeedback({
+        type: 'success',
+        message: `História "${editTitle.trim()}" atualizada com sucesso no Supabase!`,
+      });
+    } catch (err) {
+      setUploadFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível salvar as alterações da história.',
+      });
+    } finally {
+      setSavingStoryEdit(false);
+      setBusyStoryId(null);
     }
   };
 
@@ -581,7 +727,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   if (!isUnlocked) {
     return (
       <div className="max-w-md mx-auto py-6 sm:py-10">
-        <div className="rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/60 p-6 sm:p-8 shadow-lg text-center space-y-5">
+        <div className="rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-6 sm:p-8 shadow-lg text-center space-y-5">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-[#005EB2]/15 dark:bg-[#005EB2]/35 text-[#005EB2] dark:text-[#FBD705] flex items-center justify-center">
             <KeyRound className="w-7 h-7" />
           </div>
@@ -592,7 +738,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 ? 'Configurar PIN Administrativo'
                 : 'Painel Admin Shino School'}
             </h1>
-            <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#E7F1F9]/75">
+            <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8]">
               {needsFirstRunSetup
                 ? 'Defina seu PIN pessoal para proteger o painel (ou configure a variável VITE_ADMIN_PIN).'
                 : 'Digite o PIN administrativo para gerenciar PDFs, categorias e acessos dos alunos.'}
@@ -603,7 +749,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <div className="text-left">
               <label
                 htmlFor="admin-pin-input"
-                className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
               >
                 {needsFirstRunSetup ? 'Novo PIN de acesso' : 'PIN de acesso'}
               </label>
@@ -619,7 +765,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setPinInput(e.target.value);
                   setPinError(null);
                 }}
-                className="w-full min-h-[48px] rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 px-4 text-center font-mono text-xl tracking-[0.4em] text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                className="w-full min-h-[48px] rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-4 text-center font-mono text-xl tracking-[0.4em] text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
               />
             </div>
 
@@ -627,7 +773,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div className="text-left">
                 <label
                   htmlFor="admin-pin-confirm"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                 >
                   Confirmar PIN de acesso
                 </label>
@@ -643,7 +789,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     setConfirmPinInput(e.target.value);
                     setPinError(null);
                   }}
-                  className="w-full min-h-[48px] rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/60 px-4 text-center font-mono text-xl tracking-[0.4em] text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  className="w-full min-h-[48px] rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-4 text-center font-mono text-xl tracking-[0.4em] text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                 />
               </div>
             )}
@@ -660,7 +806,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[48px] rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#022359] font-display font-bold text-base flex items-center justify-center gap-2 shadow-md transition-all"
+              className="w-full min-h-[48px] rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-base flex items-center justify-center gap-2 shadow-md transition-all"
             >
               <Lock className="w-4 h-4" />
               {needsFirstRunSetup
@@ -672,7 +818,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={onExitAdmin}
-                className="w-full min-h-[40px] rounded-xl text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 hover:text-[#005EB2] dark:hover:text-[#FBD705] transition-colors"
+                className="w-full min-h-[40px] rounded-xl text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] hover:text-[#005EB2] dark:hover:text-[#FBD705] transition-colors"
               >
                 Voltar para a Estante
               </button>
@@ -691,7 +837,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#E7F1F9]">
             Painel Admin
           </h1>
-          <p className="text-xs sm:text-sm font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/75">
+          <p className="text-xs sm:text-sm font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
             Gestão de gibis (PDFs e capas no Supabase), categorias e acessos dos
             alunos
           </p>
@@ -699,7 +845,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <button
           type="button"
           onClick={() => setIsUnlocked(false)}
-          className="min-h-[40px] px-3.5 rounded-xl border border-[#C4DCF2] dark:border-[#005EB2]/50 bg-white dark:bg-[#011536] text-xs font-bold text-[#022359] dark:text-[#E7F1F9] inline-flex items-center gap-1.5 hover:border-[#FC2E5E] transition-colors"
+          className="min-h-[40px] px-3.5 rounded-xl border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] bg-white dark:bg-[#112240] text-xs font-bold text-[#022359] dark:text-[#E7F1F9] inline-flex items-center gap-1.5 hover:border-[#FC2E5E] transition-colors"
         >
           <LogOut className="w-4 h-4" />
           Bloquear PIN
@@ -728,7 +874,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]"
       >
         <button
           type="button"
@@ -737,8 +883,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           onClick={() => setActiveSubTab('upload')}
           className={`min-h-[44px] px-3 py-2 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all ${
             activeSubTab === 'upload'
-              ? 'bg-[#005EB2] text-white shadow-sm'
-              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#022359]'
+              ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-sm'
+              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]'
           }`}
         >
           <FileUp className="w-4 h-4 shrink-0" />
@@ -751,8 +897,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           onClick={() => setActiveSubTab('categorias')}
           className={`min-h-[44px] px-3 py-2 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all ${
             activeSubTab === 'categorias'
-              ? 'bg-[#005EB2] text-white shadow-sm'
-              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#022359]'
+              ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-sm'
+              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]'
           }`}
         >
           <Tags className="w-4 h-4 shrink-0" />
@@ -765,8 +911,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           onClick={() => setActiveSubTab('alunos')}
           className={`min-h-[44px] px-3 py-2 rounded-xl font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all ${
             activeSubTab === 'alunos'
-              ? 'bg-[#005EB2] text-white shadow-sm'
-              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#022359]'
+              ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-sm'
+              : 'text-[#022359] dark:text-[#E7F1F9] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]'
           }`}
         >
           <Users className="w-4 h-4 shrink-0" />
@@ -778,7 +924,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {activeSubTab === 'upload' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Upload Form */}
-          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
             <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
               Nova História em PDF
             </h2>
@@ -787,7 +933,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div>
                 <label
                   htmlFor="story-title"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                 >
                   Título da História
                 </label>
@@ -797,7 +943,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   placeholder="Ex.: As Aventuras de Luísa no Jardim"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                 />
               </div>
 
@@ -805,7 +951,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div>
                   <label
                     htmlFor="story-category"
-                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                   >
                     Categoria
                   </label>
@@ -816,7 +962,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       setCategory(e.target.value as StoryCategory)
                     }
                     disabled={categories.length === 0}
-                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705] disabled:opacity-60"
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705] disabled:opacity-60"
                   >
                     {categories.length === 0 ? (
                       <option value="">Cadastre uma categoria</option>
@@ -833,7 +979,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div>
                   <label
                     htmlFor="story-age"
-                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                   >
                     Faixa Etária
                   </label>
@@ -841,7 +987,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     id="story-age"
                     value={ageRange}
                     onChange={(e) => setAgeRange(e.target.value as AgeRange)}
-                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                    className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                   >
                     <option value="5-7 anos">5-7 anos</option>
                     <option value="8-10 anos">8-10 anos</option>
@@ -850,12 +996,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
 
               {/* Access Type Switch: Grátis vs Exclusivo */}
-              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50 p-3.5 flex items-center justify-between gap-3">
+              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
                     Tipo de Acesso
                   </p>
-                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75">
+                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8]">
                     {accessType === 'gratis'
                       ? 'Grátis — aberto para todas as crianças'
                       : 'Exclusivo — liberado para alunos com Passe Ativo'}
@@ -889,11 +1035,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div>
                 <label
                   htmlFor="story-pdf-file"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                 >
                   Arquivo PDF do Gibi (.pdf)
                 </label>
-                <div className="rounded-2xl border-2 border-dashed border-[#005EB2]/55 dark:border-[#FBD705]/50 bg-[#E7F1F9]/60 dark:bg-[#022359]/70 p-4 text-center">
+                <div className="rounded-2xl border-2 border-dashed border-[#005EB2]/55 dark:border-[#FBD705]/50 bg-[#E7F1F9]/60 dark:bg-[#0B1A33]/70 p-4 text-center">
                   <input
                     ref={fileInputRef}
                     id="story-pdf-file"
@@ -909,9 +1055,54 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
                     </p>
                   ) : (
-                    <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/65">
+                    <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
                       O PDF e a capa (Página 1) serão salvos no bucket{' '}
                       <span className="font-mono">comics</span> do Supabase.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Optional MP3 Narration Audio Picker */}
+              <div>
+                <label
+                  htmlFor="story-audio-file"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
+                >
+                  Áudio da Narração (.mp3) — Opcional
+                </label>
+                <div className="rounded-2xl border border-dashed border-[#005EB2]/45 dark:border-[#3B598A] bg-[#E7F1F9]/55 dark:bg-[#0B1A33]/70 p-3.5 text-center">
+                  <input
+                    ref={audioFileInputRef}
+                    id="story-audio-file"
+                    data-testid="story-audio-input"
+                    type="file"
+                    accept="audio/mpeg,.mp3"
+                    onChange={handleAudioFileChange}
+                    className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
+                  />
+                  {selectedAudioFile ? (
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
+                      <Headphones className="w-4 h-4 shrink-0" />
+                      <span className="truncate max-w-[200px]">
+                        {selectedAudioFile.name} (
+                        {(selectedAudioFile.size / (1024 * 1024)).toFixed(2)}{' '}
+                        MB)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearSelectedAudio}
+                        aria-label="Remover áudio MP3 selecionado"
+                        className="px-2 py-0.5 rounded-lg bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] text-[11px] font-extrabold hover:bg-[#FC2E5E]/25"
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
+                      Salvo na pasta <span className="font-mono">audios/</span>{' '}
+                      do bucket <span className="font-mono">comics</span>. Se
+                      ficar vazio, o leitor usa o modo padrão.
                     </p>
                   )}
                 </div>
@@ -938,12 +1129,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="submit"
                 disabled={uploading}
-                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#022359] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
               >
                 {uploading ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    Enviando capa e PDF para o Supabase...
+                    {selectedAudioFile
+                      ? 'Enviando capa, PDF e áudio MP3...'
+                      : 'Enviando capa e PDF para o Supabase...'}
                   </>
                 ) : (
                   <>
@@ -956,108 +1149,321 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </section>
 
           {/* Registered Stories Management List */}
-          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
                 Histórias Cadastradas
               </h2>
-              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
+              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
                 {stories.length} no catálogo
               </span>
             </div>
 
             {stories.length === 0 ? (
-              <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
+              <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
                 Nenhuma história publicada no Supabase ainda. Envie o primeiro
                 PDF ao lado!
               </p>
             ) : (
-              <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
+              <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
                 {stories.map((story) => {
                   const isFree = story.accessType === 'gratis';
                   const isConfirming = confirmDeleteStoryId === story.id;
+                  const isEditing = editingStoryId === story.id;
                   const isBusy = busyStoryId === story.id;
 
                   return (
-                    <div
-                      key={story.id}
-                      className="py-3.5 first:pt-0 last:pb-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div className="w-11 aspect-[3/4] rounded-lg overflow-hidden shrink-0 border border-[#C4DCF2] dark:border-[#005EB2]/60">
-                          <StoryCoverArt story={story} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
-                            {story.title}
-                          </p>
-                          <p className="text-xs font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/70 truncate">
-                            {story.category} · {story.ageRange} ·{' '}
-                            {story.pageCount}{' '}
-                            {story.pageCount === 1 ? 'pág.' : 'págs.'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onPreviewStory(story)}
-                          aria-label={`Abrir leitor para ${story.title}`}
-                          className="min-h-[38px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#005EB2] dark:text-[#FBD705] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          <BookOpen className="w-3.5 h-3.5" />
-                          Ler
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleToggleStoryAccessClick(story.id)}
-                          aria-label={`Alternar acesso de ${story.title}, atualmente ${
-                            isFree ? 'Grátis' : 'Exclusivo'
-                          }`}
-                          className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold transition-colors whitespace-nowrap disabled:opacity-60 ${
-                            isFree
-                              ? 'bg-[#16A34A] text-white hover:bg-[#15803D]'
-                              : 'bg-[#FC2E5E] text-white hover:bg-[#e11d48]'
-                          }`}
-                        >
-                          {isFree ? 'GRÁTIS' : 'EXCLUSIVO'}
-                        </button>
-
-                        {isConfirming ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleDeleteStoryConfirm(story)}
-                              aria-label={`Confirmar exclusão de ${story.title}`}
-                              className="min-h-[38px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold disabled:opacity-60"
-                            >
-                              {isBusy ? 'Excluindo...' : 'Excluir'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => setConfirmDeleteStoryId(null)}
-                              className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-xs font-bold"
-                            >
-                              Cancelar
-                            </button>
+                    <div key={story.id} className="py-3.5 first:pt-0 last:pb-0 space-y-3">
+                      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-11 aspect-[3/4] rounded-lg overflow-hidden shrink-0 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]">
+                            <StoryCoverArt story={story} />
                           </div>
-                        ) : (
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
+                                {story.title}
+                              </p>
+                              {story.audioUrl && (
+                                <span
+                                  title="Esta história possui narração em MP3"
+                                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#1D6FD6]/15 dark:bg-[#1D6FD6]/25 text-[#005EB2] dark:text-[#93C5FD] text-[10px] font-extrabold uppercase"
+                                >
+                                  <Headphones className="w-3 h-3" />
+                                  MP3
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-semibold text-[#022359]/65 dark:text-[#94A3B8] truncate">
+                              {story.category} · {story.ageRange} ·{' '}
+                              {story.pageCount}{' '}
+                              {story.pageCount === 1 ? 'pág.' : 'págs.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => onPreviewStory(story)}
+                            aria-label={`Abrir leitor para ${story.title}`}
+                            className="min-h-[38px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#005EB2] dark:text-[#FBD705] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            Ler
+                          </button>
+
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => setConfirmDeleteStoryId(story.id)}
-                            aria-label={`Excluir história ${story.title}`}
-                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors disabled:opacity-60"
+                            onClick={() =>
+                              isEditing
+                                ? cancelEditingStory()
+                                : startEditingStory(story)
+                            }
+                            aria-label={`Editar história ${story.title}`}
+                            className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors disabled:opacity-60 ${
+                              isEditing
+                                ? 'bg-[#1D6FD6] text-white'
+                                : 'bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E2E8F0] hover:opacity-90'
+                            }`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Pencil className="w-3.5 h-3.5" />
+                            Editar
                           </button>
-                        )}
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handleToggleStoryAccessClick(story.id)
+                            }
+                            aria-label={`Alternar acesso de ${story.title}, atualmente ${
+                              isFree ? 'Grátis' : 'Exclusivo'
+                            }`}
+                            className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                              isFree
+                                ? 'bg-[#16A34A] text-white hover:bg-[#15803D]'
+                                : 'bg-[#FC2E5E] text-white hover:bg-[#e11d48]'
+                            }`}
+                          >
+                            {isFree ? 'GRÁTIS' : 'EXCLUSIVO'}
+                          </button>
+
+                          {isConfirming ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDeleteStoryConfirm(story)}
+                                aria-label={`Confirmar exclusão de ${story.title}`}
+                                className="min-h-[38px] px-2.5 rounded-xl bg-[#C50606] text-white text-xs font-bold disabled:opacity-60"
+                              >
+                                {isBusy ? 'Excluindo...' : 'Excluir'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteStoryId(null)}
+                                className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-xs font-bold"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteStoryId(story.id)}
+                              aria-label={`Excluir história ${story.title}`}
+                              className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors disabled:opacity-60"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {/* Inline Edit Story & MP3 Narration Panel */}
+                      {isEditing && (
+                        <div className="rounded-2xl bg-[#E7F1F9]/75 dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.18)] p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-extrabold uppercase tracking-wide text-[#005EB2] dark:text-[#FBD705]">
+                              Editar História e Áudio MP3
+                            </p>
+                            <button
+                              type="button"
+                              onClick={cancelEditingStory}
+                              aria-label="Fechar edição"
+                              className="p-1 rounded-lg text-[#022359]/70 dark:text-[#94A3B8] hover:bg-white/60 dark:hover:bg-[#112240]"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="sm:col-span-2">
+                              <label
+                                htmlFor={`edit-title-${story.id}`}
+                                className="block text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                              >
+                                Título
+                              </label>
+                              <input
+                                id={`edit-title-${story.id}`}
+                                type="text"
+                                value={editTitle}
+                                onChange={(e) => setEditTitle(e.target.value)}
+                                className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] px-3 text-sm font-semibold text-[#022359] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor={`edit-cat-${story.id}`}
+                                className="block text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                              >
+                                Categoria
+                              </label>
+                              <select
+                                id={`edit-cat-${story.id}`}
+                                value={editCategory}
+                                onChange={(e) =>
+                                  setEditCategory(
+                                    e.target.value as StoryCategory
+                                  )
+                                }
+                                className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] px-3 text-sm font-semibold text-[#022359] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                              >
+                                {categories.map((cat) => (
+                                  <option key={cat.id} value={cat.name}>
+                                    {cat.name}
+                                  </option>
+                                ))}
+                                {!categories.some(
+                                  (c) => c.name === editCategory
+                                ) &&
+                                  editCategory && (
+                                    <option value={editCategory}>
+                                      {editCategory}
+                                    </option>
+                                  )}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor={`edit-age-${story.id}`}
+                                className="block text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1"
+                              >
+                                Faixa Etária
+                              </label>
+                              <select
+                                id={`edit-age-${story.id}`}
+                                value={editAgeRange}
+                                onChange={(e) =>
+                                  setEditAgeRange(e.target.value as AgeRange)
+                                }
+                                className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] px-3 text-sm font-semibold text-[#022359] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                              >
+                                <option value="5-7 anos">5-7 anos</option>
+                                <option value="8-10 anos">8-10 anos</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          {/* Optional MP3 Narration Section in Edit Mode */}
+                          <div className="rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`edit-audio-${story.id}`}
+                                className="text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/80 dark:text-[#94A3B8] inline-flex items-center gap-1.5"
+                              >
+                                <Headphones className="w-3.5 h-3.5 text-[#1D6FD6] dark:text-[#FBD705]" />
+                                Áudio da Narração (.mp3)
+                              </label>
+                              {story.audioUrl && !editRemoveAudio && !editAudioFile && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditRemoveAudio(true)}
+                                  className="text-[11px] font-bold text-[#C50606] dark:text-[#FC2E5E] hover:underline"
+                                >
+                                  Remover áudio atual
+                                </button>
+                              )}
+                            </div>
+
+                            {story.audioUrl && !editRemoveAudio && !editAudioFile && (
+                              <audio
+                                controls
+                                preload="none"
+                                src={story.audioUrl}
+                                className="w-full h-9"
+                              />
+                            )}
+
+                            {editRemoveAudio && (
+                              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#C50606] dark:text-[#FC2E5E] bg-[#FC2E5E]/10 px-3 py-2 rounded-lg">
+                                <span>
+                                  O áudio atual será removido ao salvar.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditRemoveAudio(false)}
+                                  className="underline font-bold"
+                                >
+                                  Desfazer
+                                </button>
+                              </div>
+                            )}
+
+                            <input
+                              ref={editAudioInputRef}
+                              id={`edit-audio-${story.id}`}
+                              type="file"
+                              accept="audio/mpeg,.mp3"
+                              onChange={handleEditAudioFileChange}
+                              className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
+                            />
+                            {editAudioFile && (
+                              <p className="text-xs font-bold text-[#005EB2] dark:text-[#FBD705] truncate">
+                                Novo MP3: {editAudioFile.name} (
+                                {(editAudioFile.size / (1024 * 1024)).toFixed(2)}{' '}
+                                MB)
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={savingStoryEdit}
+                              onClick={cancelEditingStory}
+                              className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] text-xs font-bold text-[#022359] dark:text-[#E2E8F0]"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingStoryEdit}
+                              onClick={() => handleSaveStoryEdit(story)}
+                              className="min-h-[40px] px-4 rounded-xl bg-[#FBD705] hover:bg-[#ffe135] disabled:opacity-60 text-[#08142B] font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5"
+                            >
+                              {savingStoryEdit ? (
+                                <>
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                  Salvando...
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="w-4 h-4" />
+                                  Salvar Alterações
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1071,12 +1477,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {activeSubTab === 'categorias' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Add Category Form */}
-          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
             <div>
               <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
                 Gerenciar Categorias
               </h2>
-              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/70">
+              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
                 Crie, edite ou exclua temas diretamente na tabela{' '}
                 <span className="font-mono">categories</span> do Supabase.
               </p>
@@ -1086,7 +1492,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div>
                 <label
                   htmlFor="new-category-name"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                 >
                   Nome da Nova Categoria
                 </label>
@@ -1100,14 +1506,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     setNewCategoryName(e.target.value);
                     if (categoryFeedback) setCategoryFeedback(null);
                   }}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={savingCategory}
-                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#022359] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
               >
                 <FolderPlus className="w-5 h-5" />
                 Adicionar Categoria
@@ -1134,23 +1540,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </section>
 
           {/* Categories List */}
-          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
                 Categorias Cadastradas
               </h2>
-              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
+              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
                 {categories.length}{' '}
                 {categories.length === 1 ? 'categoria' : 'categorias'}
               </span>
             </div>
 
             {categories.length === 0 ? (
-              <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
+              <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
                 Nenhuma categoria cadastrada na tabela categories ainda.
               </p>
             ) : (
-              <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
+              <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
                 {categories.map((cat) => {
                   const linkedCount = categoryCounts[cat.name] ?? 0;
                   const isEditing = editingCategoryId === cat.id;
@@ -1179,7 +1585,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               setEditingCategoryName(e.target.value)
                             }
                             autoFocus
-                            className="flex-1 min-w-[160px] min-h-[40px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#005EB2] dark:border-[#FBD705] px-3 text-sm font-bold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                            className="flex-1 min-w-[160px] min-h-[40px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#005EB2] dark:border-[#FBD705] px-3 text-sm font-bold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                           />
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
@@ -1198,7 +1604,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 setCategoryFeedback(null);
                               }}
                               aria-label="Cancelar edição da categoria"
-                              className="min-h-[40px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] text-xs font-bold inline-flex items-center gap-1"
+                              className="min-h-[40px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E7F1F9] text-xs font-bold inline-flex items-center gap-1"
                             >
                               <X className="w-3.5 h-3.5" />
                               Cancelar
@@ -1211,7 +1617,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <p className="font-display font-bold text-sm sm:text-base text-[#022359] dark:text-[#E7F1F9] truncate">
                               {cat.name}
                             </p>
-                            <p className="mt-0.5 text-xs font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
+                            <p className="mt-0.5 text-xs font-semibold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
                               {linkedCount === 0
                                 ? 'Nenhuma história vinculada'
                                 : linkedCount === 1
@@ -1239,7 +1645,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   onClick={() =>
                                     setConfirmDeleteCategoryId(null)
                                   }
-                                  className="min-h-[38px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#022359] dark:text-[#E7F1F9] text-xs font-bold"
+                                  className="min-h-[38px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E7F1F9] text-xs font-bold"
                                 >
                                   Cancelar
                                 </button>
@@ -1250,7 +1656,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   type="button"
                                   onClick={() => handleStartEditCategory(cat)}
                                   aria-label={`Editar categoria ${cat.name}`}
-                                  className="min-h-[38px] px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#005EB2] dark:text-[#FBD705] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5"
+                                  className="min-h-[38px] px-3 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#005EB2] dark:text-[#FBD705] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                   Editar
@@ -1261,7 +1667,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     handleRequestDeleteCategory(cat)
                                   }
                                   aria-label={`Excluir categoria ${cat.name}`}
-                                  className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
+                                  className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -1283,12 +1689,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {activeSubTab === 'alunos' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Add Student Form */}
-          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+          <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
             <div>
               <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
                 Liberar Acesso do Aluno
               </h2>
-              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#E7F1F9]/70">
+              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
                 Salvo na tabela <span className="font-mono">students</span> do
                 Supabase. Alunos com Passe Ativo liberam todos os livros ao
                 entrar pelo e-mail.
@@ -1299,7 +1705,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div>
                 <label
                   htmlFor="student-name"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                 >
                   Nome do Aluno / Responsável
                 </label>
@@ -1309,14 +1715,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   placeholder="Ex.: Família da Luísa"
                   value={studentName}
                   onChange={(e) => setStudentName(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="student-email"
-                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#E7F1F9]/75 mb-1.5"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
                 >
                   E-mail do Responsável / Aluno
                 </label>
@@ -1326,16 +1732,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   placeholder="responsavel@email.com.br"
                   value={studentEmail}
                   onChange={(e) => setStudentEmail(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/55 px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                  className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                 />
               </div>
 
-              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50 p-3.5 flex items-center justify-between gap-3">
+              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
                     Passe Ativo (has_pass)
                   </p>
-                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75">
+                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8]">
                     {studentHasPass
                       ? 'Liberado — acessa todos os livros exclusivos'
                       : 'Inativo — apenas livros gratuitos'}
@@ -1350,7 +1756,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
                     studentHasPass
                       ? 'bg-[#16A34A]'
-                      : 'bg-[#94A3B8] dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/50'
+                      : 'bg-[#94A3B8] dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]'
                   }`}
                 >
                   <span
@@ -1382,7 +1788,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="submit"
                 disabled={savingStudent}
-                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#022359] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
               >
                 {savingStudent ? (
                   <>
@@ -1400,23 +1806,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </section>
 
           {/* Students List */}
-          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#011536] border border-[#C4DCF2] dark:border-[#005EB2]/55 p-5 sm:p-6 shadow-sm space-y-4">
+          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
                 Alunos e Acessos
               </h2>
-              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#E7F1F9]/70 tabular-nums">
+              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
                 {students.length}{' '}
                 {students.length === 1 ? 'registro' : 'registros'}
               </span>
             </div>
 
             {students.length === 0 ? (
-              <p className="text-sm text-[#022359]/70 dark:text-[#E7F1F9]/70 py-6 text-center">
+              <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
                 Nenhum aluno cadastrado na tabela students ainda.
               </p>
             ) : (
-              <div className="divide-y divide-[#D5E6F6] dark:divide-[#005EB2]/35">
+              <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
                 {students.map((student) => {
                   const isConfirming = confirmDeleteStudentId === student.id;
                   return (
@@ -1428,10 +1834,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
                           {student.name || 'Aluno Shino School'}
                         </p>
-                        <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#E7F1F9]/75 truncate">
+                        <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8] truncate">
                           {student.email}
                         </p>
-                        <p className="mt-0.5 text-[11px] font-semibold text-[#022359]/65 dark:text-[#E7F1F9]/65 tabular-nums">
+                        <p className="mt-0.5 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
                           Cadastrado em {formatDateBR(student.createdAt)} ·{' '}
                           <span
                             className={
@@ -1459,7 +1865,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           className={`relative w-12 h-7 rounded-full transition-colors ${
                             student.hasPass
                               ? 'bg-[#16A34A]'
-                              : 'bg-[#94A3B8] dark:bg-[#022359] border border-[#C4DCF2] dark:border-[#005EB2]/50'
+                              : 'bg-[#94A3B8] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]'
                           }`}
                         >
                           <span
@@ -1486,7 +1892,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteStudentId(null)}
-                              className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-xs font-bold"
+                              className="min-h-[38px] px-2 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-xs font-bold"
                             >
                               Cancelar
                             </button>
@@ -1498,7 +1904,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               setConfirmDeleteStudentId(student.id)
                             }
                             aria-label={`Remover aluno ${student.email}`}
-                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#022359] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
+                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#C50606] dark:text-[#FC2E5E] hover:bg-[#FC2E5E] hover:text-white flex items-center justify-center transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
