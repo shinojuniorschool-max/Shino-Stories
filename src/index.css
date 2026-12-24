@@ -94,9 +94,39 @@
   scrollbar-width: none;
 }
 
+/* iOS / iPadOS safe-area utilities (PWA standalone & notched displays) */
+.pt-safe {
+  padding-top: constant(safe-area-inset-top);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pt-safe-modal {
+  padding-top: max(1rem, constant(safe-area-inset-top));
+  padding-top: max(1rem, calc(env(safe-area-inset-top, 0px) + 0.5rem));
+}
+
+.top-safe-btn {
+  top: 0.75rem;
+  top: calc(constant(safe-area-inset-top) + 0.75rem);
+  top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+}
+
+/* Guarantee minimum status-bar clearance on iOS/iPadOS Home Screen PWA even on older iPadOS WebKit */
+html.ios-pwa-standalone .pt-safe {
+  padding-top: max(24px, env(safe-area-inset-top, 0px));
+}
+
+html.ios-pwa-standalone .pt-safe-modal {
+  padding-top: calc(max(24px, env(safe-area-inset-top, 0px)) + 0.75rem);
+}
+
+html.ios-pwa-standalone .top-safe-btn {
+  top: calc(max(24px, env(safe-area-inset-top, 0px)) + 0.75rem);
+}
+
 .pb-safe {
   padding-bottom: 0.5rem;
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
 
 /* Preserve exact PDF page aspect ratio across iPad, tablets, phones, and desktop (normal & fullscreen) */

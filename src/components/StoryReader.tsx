@@ -934,75 +934,80 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
           className="hidden"
         />
       )}
-      {/* Minimal Top Bar (hidden in Fullscreen mode) */}
+      {/* Minimal Top Bar (hidden in Fullscreen mode) with iOS/iPadOS Safe-Area Top Margin */}
       {!isFullscreen && (
-        <header className="shrink-0 h-14 px-2.5 sm:px-5 bg-white/95 dark:bg-[#071124]/95 backdrop-blur-md border-b border-[#C4DCF2] dark:border-white/[0.08] flex items-center justify-between gap-1.5 sm:gap-2 w-full max-w-full box-border">
-          <button
-            type="button"
-            onClick={handleCloseReader}
-            aria-label="Fechar leitor"
-            className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center text-[#022359] dark:text-[#E2E8F0] hover:bg-[#E7F1F9] dark:hover:bg-[#112240] transition-colors shrink-0"
-          >
-            <X className="w-5 h-5 sm:w-6 sm:h-6" />
-          </button>
-
-          <div className="min-w-0 text-center flex-1">
-            <h2 className="font-display font-bold text-sm sm:text-base truncate text-[#022359] dark:text-[#F1F5F9]">
-              {story.title}
-            </h2>
-            <p
-              data-testid="reader-page-counter"
-              className="text-xs font-bold tabular-nums text-[#005EB2] dark:text-[#94A3B8]"
-            >
-              Página {currentPage} de {totalPages}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
+        <header
+          data-testid="reader-header"
+          className="shrink-0 pt-safe bg-white/95 dark:bg-[#071124]/95 backdrop-blur-md border-b border-[#C4DCF2] dark:border-white/[0.08] w-full max-w-full box-border"
+        >
+          <div className="h-14 px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 w-full max-w-full box-border">
             <button
               type="button"
-              onClick={togglePageTurnSound}
-              data-testid="reader-page-sound-toggle"
-              aria-pressed={pageTurnSoundEnabled}
-              aria-label={
-                pageTurnSoundEnabled
-                  ? 'Desativar som de virar página'
-                  : 'Ativar som de virar página'
-              }
-              title={
-                pageTurnSoundEnabled
-                  ? 'Som de virar página ativado (clique para silenciar)'
-                  : 'Som de virar página silenciado (clique para ativar)'
-              }
-              className={`min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center border hover:scale-105 active:scale-95 transition-all shrink-0 ${
-                pageTurnSoundEnabled
-                  ? 'bg-[#E7F1F9] dark:bg-[#112240] text-[#005EB2] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] dark:hover:border-[#3B598A]'
-                  : 'bg-[#E7F1F9]/60 dark:bg-[#112240]/60 text-[#022359]/45 dark:text-[#94A3B8]/55 border-[#C4DCF2]/70 dark:border-[rgba(148,163,184,0.12)]'
-              }`}
+              onClick={handleCloseReader}
+              aria-label="Fechar leitor"
+              className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center text-[#022359] dark:text-[#E2E8F0] hover:bg-[#E7F1F9] dark:hover:bg-[#112240] transition-colors shrink-0"
             >
-              {pageTurnSoundEnabled ? (
-                <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
-              ) : (
-                <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" />
-              )}
+              <X className="w-5 h-5 sm:w-6 sm:h-6" />
             </button>
 
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={
-                isDark
-                  ? 'Alternar leitor para Modo Claro'
-                  : 'Alternar leitor para Modo Escuro'
-              }
-              className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center bg-[#E7F1F9] dark:bg-[#112240] text-[#022359] dark:text-[#FBD705] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] dark:hover:border-[#3B598A] hover:scale-105 active:scale-95 transition-all shrink-0"
-            >
-              {isDark ? (
-                <Sun className="w-4 h-4 sm:w-5 sm:h-5" />
-              ) : (
-                <Moon className="w-4 h-4 sm:w-5 sm:h-5" />
-              )}
-            </button>
+            <div className="min-w-0 text-center flex-1">
+              <h2 className="font-display font-bold text-sm sm:text-base truncate text-[#022359] dark:text-[#F1F5F9]">
+                {story.title}
+              </h2>
+              <p
+                data-testid="reader-page-counter"
+                className="text-xs font-bold tabular-nums text-[#005EB2] dark:text-[#94A3B8]"
+              >
+                Página {currentPage} de {totalPages}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={togglePageTurnSound}
+                data-testid="reader-page-sound-toggle"
+                aria-pressed={pageTurnSoundEnabled}
+                aria-label={
+                  pageTurnSoundEnabled
+                    ? 'Desativar som de virar página'
+                    : 'Ativar som de virar página'
+                }
+                title={
+                  pageTurnSoundEnabled
+                    ? 'Som de virar página ativado (clique para silenciar)'
+                    : 'Som de virar página silenciado (clique para ativar)'
+                }
+                className={`min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center border hover:scale-105 active:scale-95 transition-all shrink-0 ${
+                  pageTurnSoundEnabled
+                    ? 'bg-[#E7F1F9] dark:bg-[#112240] text-[#005EB2] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] dark:hover:border-[#3B598A]'
+                    : 'bg-[#E7F1F9]/60 dark:bg-[#112240]/60 text-[#022359]/45 dark:text-[#94A3B8]/55 border-[#C4DCF2]/70 dark:border-[rgba(148,163,184,0.12)]'
+                }`}
+              >
+                {pageTurnSoundEnabled ? (
+                  <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
+                ) : (
+                  <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={
+                  isDark
+                    ? 'Alternar leitor para Modo Claro'
+                    : 'Alternar leitor para Modo Escuro'
+                }
+                className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] rounded-xl flex items-center justify-center bg-[#E7F1F9] dark:bg-[#112240] text-[#022359] dark:text-[#FBD705] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] dark:hover:border-[#3B598A] hover:scale-105 active:scale-95 transition-all shrink-0"
+              >
+                {isDark ? (
+                  <Sun className="w-4 h-4 sm:w-5 sm:h-5" />
+                ) : (
+                  <Moon className="w-4 h-4 sm:w-5 sm:h-5" />
+                )}
+              </button>
+            </div>
           </div>
         </header>
       )}
@@ -1045,10 +1050,10 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         onClick={handleStageClick}
         data-testid="reader-stage"
         className={`relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center ${
-          isFullscreen ? 'p-2 sm:p-4' : 'p-2.5 sm:p-5'
+          isFullscreen ? 'pt-safe pb-safe px-2 sm:px-4' : 'p-2.5 sm:p-5'
         } select-none`}
       >
-        {/* Always-visible discreet Exit button in top-right corner during Fullscreen */}
+        {/* Always-visible discreet Exit button in top-right corner during Fullscreen (respecting iOS safe-area) */}
         {isFullscreen && (
           <button
             type="button"
@@ -1059,7 +1064,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             }}
             aria-label="Sair da tela cheia"
             title="Sair da tela cheia"
-            className="fixed top-3 right-3 sm:top-4 sm:right-4 z-40 min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all"
+            className="fixed top-safe-btn right-3 sm:right-4 z-40 min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all"
           >
             <X className="w-4 h-4 shrink-0 text-[#FBD705]" />
             <span>Sair</span>

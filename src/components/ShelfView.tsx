@@ -37,7 +37,9 @@ interface ShelfViewProps {
   passState: PassState;
   studentSession: StudentSession | null;
   loadError: string | null;
+  isRefreshingCatalog?: boolean;
   onRetryLoad: () => void;
+  onRefreshCatalog?: () => void;
   onOpenStory: (story: Story) => void;
   onOpenPassTab: () => void;
   onOpenLogin: () => void;
@@ -53,7 +55,9 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
   passState,
   studentSession,
   loadError,
+  isRefreshingCatalog = false,
   onRetryLoad,
+  onRefreshCatalog,
   onOpenStory,
   onOpenPassTab,
   onOpenLogin,
@@ -258,16 +262,38 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         aria-label="Estante de gibis e historinhas"
         className="w-full max-w-full min-w-0 box-border"
       >
-        <div className="flex items-baseline justify-between gap-2 mb-4">
-          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#022359] dark:text-[#F1F5F9]">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#022359] dark:text-[#F1F5F9] truncate">
             {selectedCategory === 'Todas'
               ? 'Estante Shino Stories'
               : selectedCategory}
           </h2>
-          <span className="text-xs sm:text-sm font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
-            {filteredStories.length}{' '}
-            {filteredStories.length === 1 ? 'história' : 'histórias'}
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs sm:text-sm font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums whitespace-nowrap">
+              {filteredStories.length}{' '}
+              {filteredStories.length === 1 ? 'história' : 'histórias'}
+            </span>
+            {onRefreshCatalog && (
+              <button
+                type="button"
+                onClick={onRefreshCatalog}
+                disabled={isRefreshingCatalog}
+                data-testid="shelf-refresh-catalog"
+                aria-label="Atualizar catálogo"
+                title="Atualizar catálogo"
+                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-white/90 dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] text-[#005EB2] dark:text-[#E2E8F0] hover:border-[#005EB2] dark:hover:border-[#FBD705]/70 dark:hover:text-[#FBD705] active:scale-95 disabled:opacity-65 text-xs font-bold inline-flex items-center gap-1.5 transition-all shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isRefreshingCatalog ? 'animate-spin' : ''
+                  }`}
+                />
+                <span className="hidden min-[380px]:inline">
+                  {isRefreshingCatalog ? 'Atualizando...' : 'Atualizar'}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
 
         {loadError ? (

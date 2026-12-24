@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createNoCacheFetch } from '../utils/freshCatalog';
 
 export const COMICS_BUCKET = 'comics';
 
@@ -22,6 +23,7 @@ let cachedClient: SupabaseClient | null = null;
 /**
  * Returns the singleton Supabase client when VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
  * are configured, or null otherwise.
+ * Forces `cache: 'no-store'` on all REST requests so iPad/iOS PWAs never show stale catalog data.
  */
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
@@ -30,6 +32,9 @@ export function getSupabaseClient(): SupabaseClient | null {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
+      },
+      global: {
+        fetch: createNoCacheFetch(),
       },
     });
   }

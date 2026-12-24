@@ -30,12 +30,12 @@ export const LockedStoryModal: React.FC<LockedStoryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#040B1A]/80 backdrop-blur-md p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#040B1A]/80 backdrop-blur-md pt-safe-modal pb-safe px-0 sm:px-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="locked-story-title"
     >
-      <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-2xl overflow-hidden">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] shadow-2xl">
         <div className="w-10 h-1.5 rounded-full bg-[#022359]/20 dark:bg-[#94A3B8]/35 mx-auto mt-3 sm:hidden" />
 
         <div className="p-5 sm:p-6">

@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-30790fc3'], (function (workbox) { 'use strict';
+define(['./workbox-a970fa35'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -81,6 +81,7 @@ define(['./workbox-30790fc3'], (function (workbox) { 'use strict';
     "revision": "3ca0b8505b4bec776b69afdba2768812"
   }], {});
   workbox.cleanupOutdatedCaches();
+  workbox.registerRoute(/^https:\/\/[^/]+\.supabase\.co\/(rest|auth|realtime|functions)\/.*/i, new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(({
     request
   }) => request.mode === "navigate", new workbox.NetworkFirst({

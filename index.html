@@ -37,6 +37,9 @@
           } else {
             document.documentElement.classList.add('dark');
           }
+          if (window.navigator && window.navigator.standalone === true) {
+            document.documentElement.classList.add('ios-pwa-standalone');
+          }
         } catch (e) {}
       })();
     </script>

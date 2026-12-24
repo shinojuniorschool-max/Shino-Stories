@@ -10,6 +10,7 @@ import {
   Palette,
   Compass,
   Music,
+  RefreshCw,
 } from 'lucide-react';
 import type { CategoryItem, Story, StoryCategory } from '../types/story';
 import { countStoriesByCategory } from '../utils/accessRules';
@@ -17,6 +18,8 @@ import { countStoriesByCategory } from '../utils/accessRules';
 interface CategoriesViewProps {
   stories: Story[];
   categories: CategoryItem[];
+  isRefreshingCatalog?: boolean;
+  onRefreshCatalog?: () => void;
   onChooseCategory: (category: StoryCategory) => void;
 }
 
@@ -106,6 +109,8 @@ function getVisualStyle(name: string, index: number): CategoryVisualStyle {
 export const CategoriesView: React.FC<CategoriesViewProps> = ({
   stories,
   categories,
+  isRefreshingCatalog = false,
+  onRefreshCatalog,
   onChooseCategory,
 }) => {
   const counts = countStoriesByCategory(
@@ -115,13 +120,36 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
 
   return (
     <div className="space-y-5 pb-8">
-      <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#F1F5F9]">
-          Categorias
-        </h1>
-        <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8]">
-          Escolha um tema educativo para explorar os gibis da Shino School.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#022359] dark:text-[#F1F5F9]">
+            Categorias
+          </h1>
+          <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8]">
+            Escolha um tema educativo para explorar os gibis da Shino School.
+          </p>
+        </div>
+
+        {onRefreshCatalog && (
+          <button
+            type="button"
+            onClick={onRefreshCatalog}
+            disabled={isRefreshingCatalog}
+            data-testid="categories-refresh-catalog"
+            aria-label="Atualizar catálogo"
+            title="Atualizar catálogo"
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/90 dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] text-[#005EB2] dark:text-[#E2E8F0] hover:border-[#005EB2] dark:hover:border-[#FBD705]/70 dark:hover:text-[#FBD705] active:scale-95 disabled:opacity-65 text-xs font-bold inline-flex items-center gap-1.5 transition-all shrink-0"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 shrink-0 ${
+                isRefreshingCatalog ? 'animate-spin' : ''
+              }`}
+            />
+            <span className="hidden min-[380px]:inline">
+              {isRefreshingCatalog ? 'Atualizando...' : 'Atualizar catálogo'}
+            </span>
+          </button>
+        )}
       </div>
 
       {categories.length === 0 ? (

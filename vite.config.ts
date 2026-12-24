@@ -55,6 +55,12 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {
+              // Never cache Supabase REST API calls (stories, categories, students, settings)
+              urlPattern:
+                /^https:\/\/[^/]+\.supabase\.co\/(rest|auth|realtime|functions)\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
               options: {

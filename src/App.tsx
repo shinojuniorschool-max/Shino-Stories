@@ -1,4 +1,11 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Loader2, LogIn, Moon, Sun, UserCheck } from 'lucide-react';
 import type {
   AgeRangeFilter,
@@ -31,6 +38,10 @@ import {
   computeRenewedExpiresAtIso,
   isStudentPassValid,
 } from './utils/studentPass';
+import {
+  DEFAULT_FOREGROUND_REFRESH_COOLDOWN_MS,
+  shouldTriggerForegroundRefresh,
+} from './utils/freshCatalog';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { BottomNav, type PublicTab } from './components/BottomNav';
@@ -66,7 +77,10 @@ function ShinoStoryAppShell() {
     DEFAULT_PASS_SETTINGS
   );
   const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [isRefreshingCatalog, setIsRefreshingCatalog] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const lastRefreshAtRef = useRef<number>(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
 
   const [passState] = useState<PassState>(() => createFreeModePass());
   const [studentSession, setStudentSession] = useState<StudentSession | null>(
@@ -77,34 +91,116 @@ function ShinoStoryAppShell() {
   const [lockedModalStory, setLockedModalStory] = useState<Story | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
-  const loadLibraryData = useCallback(async () => {
-    setLoadingLibrary(true);
-    setLoadError(null);
-    try {
-      const [loadedStories, loadedCategories, loadedStudents, loadedSettings] =
-        await Promise.all([
-          storageService.loadStories(),
-          storageService.loadCategories(),
-          storageService.loadStudents(),
-          storageService.loadSettings(),
-        ]);
-      setStories(loadedStories);
-      setCategories(loadedCategories);
-      setStudents(loadedStudents);
-      setPassSettings(loadedSettings);
-    } catch (err) {
-      setLoadError(
-        err instanceof Error
-          ? err.message
-          : 'Erro ao conectar com a biblioteca Shino Stories.'
-      );
-    } finally {
-      setLoadingLibrary(false);
+  const loadLibraryData = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      if (inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
+      }
+
+      const task = (async () => {
+        if (silent) {
+          setIsRefreshingCatalog(true);
+        } else {
+          setLoadingLibrary(true);
+        }
+        setLoadError(null);
+        try {
+          const [loadedStories, loadedCategories, loadedStudents, loadedSettings] =
+            await Promise.all([
+              storageService.loadStories(),
+              storageService.loadCategories(),
+              storageService.loadStudents(),
+              storageService.loadSettings(),
+            ]);
+          setStories(loadedStories);
+          setCategories(loadedCategories);
+          setStudents(loadedStudents);
+          setPassSettings(loadedSettings);
+          lastRefreshAtRef.current = Date.now();
+        } catch (err) {
+          if (!silent) {
+            setLoadError(
+              err instanceof Error
+                ? err.message
+                : 'Erro ao conectar com a biblioteca Shino Stories.'
+            );
+          }
+        } finally {
+          if (silent) {
+            setIsRefreshingCatalog(false);
+          } else {
+            setLoadingLibrary(false);
+          }
+          inFlightRefreshRef.current = null;
+        }
+      })();
+
+      inFlightRefreshRef.current = task;
+      return task;
+    },
+    []
+  );
+
+  const handleManualCatalogRefresh = useCallback(() => {
+    void loadLibraryData({ silent: true });
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => reg?.update())
+        .catch(() => undefined);
     }
-  }, []);
+  }, [loadLibraryData]);
 
   useEffect(() => {
-    loadLibraryData();
+    void loadLibraryData({ silent: false });
+  }, [loadLibraryData]);
+
+  // Automatically reload fresh stories & categories from Supabase whenever the app returns
+  // to the foreground on iPad/iPhone PWA (visibilitychange / focus / bfcache pageshow)
+  useEffect(() => {
+    const refreshOnResume = () => {
+      const hidden =
+        typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (
+        !shouldTriggerForegroundRefresh(
+          lastRefreshAtRef.current,
+          Date.now(),
+          DEFAULT_FOREGROUND_REFRESH_COOLDOWN_MS,
+          hidden
+        )
+      ) {
+        return;
+      }
+      void loadLibraryData({ silent: true });
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistration()
+          .then((reg) => reg?.update())
+          .catch(() => undefined);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshOnResume();
+      }
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        refreshOnResume();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', refreshOnResume);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', refreshOnResume);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, [loadLibraryData]);
 
   // Silently re-verify saved student email session against Supabase "students" table
@@ -349,9 +445,12 @@ function ShinoStoryAppShell() {
 
   return (
     <div className="min-h-screen-safe w-full max-w-full overflow-x-hidden box-border flex flex-col bg-[#E7F1F9] dark:bg-[linear-gradient(180deg,#0B1A33_0%,#08142B_340px,#08142B_100%)] text-[#022359] dark:text-[#F1F5F9] transition-colors duration-200">
-      {/* Compact Sticky Mobile-First Top App Bar */}
-      <header className="sticky top-0 z-30 h-[58px] w-full max-w-full overflow-x-hidden bg-white/95 dark:bg-[#071124]/90 backdrop-blur-md border-b border-[#C4DCF2] dark:border-white/[0.08]">
-        <div className="w-full max-w-6xl mx-auto h-full px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3 box-border">
+      {/* Compact Sticky Mobile-First Top App Bar with iOS/iPadOS Safe-Area Top Margin */}
+      <header
+        data-testid="app-header"
+        className="sticky top-0 z-30 pt-safe w-full max-w-full overflow-x-hidden bg-white/95 dark:bg-[#071124]/90 backdrop-blur-md border-b border-[#C4DCF2] dark:border-white/[0.08]"
+      >
+        <div className="w-full max-w-6xl mx-auto h-[58px] px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3 box-border">
           <button
             type="button"
             onClick={() => {
@@ -456,7 +555,11 @@ function ShinoStoryAppShell() {
                 passState={passState}
                 studentSession={studentSession}
                 loadError={loadError}
-                onRetryLoad={loadLibraryData}
+                isRefreshingCatalog={isRefreshingCatalog}
+                onRetryLoad={() => {
+                  void loadLibraryData({ silent: false });
+                }}
+                onRefreshCatalog={handleManualCatalogRefresh}
                 onOpenStory={handleOpenStory}
                 onOpenPassTab={() => setActiveTab('passe')}
                 onOpenLogin={() => setAccountModalOpen(true)}
@@ -467,6 +570,8 @@ function ShinoStoryAppShell() {
               <CategoriesView
                 stories={stories}
                 categories={categories}
+                isRefreshingCatalog={isRefreshingCatalog}
+                onRefreshCatalog={handleManualCatalogRefresh}
                 onChooseCategory={handleChooseCategoryFromTab}
               />
             )}
@@ -542,7 +647,7 @@ function ShinoStoryAppShell() {
       {readingStory && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-50 min-h-screen-safe flex flex-col items-center justify-center gap-3 bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9]">
+            <div className="fixed inset-0 z-50 pt-safe pb-safe min-h-screen-safe flex flex-col items-center justify-center gap-3 bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9]">
               <Loader2 className="w-9 h-9 animate-spin text-[#1D6FD6] dark:text-[#FBD705]" />
               <p className="font-display font-bold text-base">
                 Abrindo leitor de gibi...

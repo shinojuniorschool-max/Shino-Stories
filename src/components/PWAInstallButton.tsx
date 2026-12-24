@@ -40,9 +40,9 @@ export const PWAInstallButton: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-labelledby="ios-install-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#040B1A]/80 backdrop-blur-md p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#040B1A]/80 backdrop-blur-md pt-safe-modal pb-safe px-4"
           >
-            <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-6 shadow-2xl">
+            <div className="w-full max-w-sm max-h-full overflow-y-auto rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-6 shadow-2xl">
               <div className="flex items-start justify-between gap-2">
                 <h3
                   id="ios-install-title"
