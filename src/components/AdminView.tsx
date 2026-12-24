@@ -28,6 +28,7 @@ import {
 import type {
   AccessType,
   AgeRange,
+  CategoryFilter,
   CategoryItem,
   PassSettings,
   Story,
@@ -42,6 +43,7 @@ import type {
 import {
   canDeleteCategory,
   countStoriesByCategory,
+  filterStoriesByCategory,
   formatDateBR,
   hashAdminPin,
   isValidEmail,
@@ -161,6 +163,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [category, setCategory] = useState<StoryCategory>(
     () => categories[0]?.name ?? ''
   );
+  const [storyCategoryFilter, setStoryCategoryFilter] =
+    useState<CategoryFilter>('Todas');
   const [ageRange, setAgeRange] = useState<AgeRange>('5-7 anos');
   const [accessType, setAccessType] = useState<AccessType>('exclusivo');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -278,17 +282,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   }, [passSettings.durationMonths, studentExpiresTouched]);
 
-  // Keep PDF upload category select synchronized when categories change
+  // Keep PDF upload category select & list filter synchronized when categories change
   useEffect(() => {
     if (categories.length === 0) {
       setCategory('');
+      setStoryCategoryFilter('Todas');
       return;
     }
     const stillExists = categories.some((c) => c.name === category);
     if (!stillExists) {
       setCategory(categories[0].name);
     }
-  }, [categories, category]);
+    if (
+      storyCategoryFilter !== 'Todas' &&
+      !categories.some((c) => c.name === storyCategoryFilter)
+    ) {
+      setStoryCategoryFilter('Todas');
+    }
+  }, [categories, category, storyCategoryFilter]);
 
   const handleSaveSettingsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1218,10 +1229,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </label>
                   <select
                     id="story-category"
+                    data-testid="upload-category-select"
                     value={category}
-                    onChange={(e) =>
-                      setCategory(e.target.value as StoryCategory)
-                    }
+                    onChange={(e) => {
+                      const nextCategory = e.target.value as StoryCategory;
+                      setCategory(nextCategory);
+                      setStoryCategoryFilter(nextCategory || 'Todas');
+                    }}
                     disabled={categories.length === 0}
                     className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705] disabled:opacity-60"
                   >
@@ -1410,61 +1424,125 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </section>
 
           {/* Registered Stories Management List */}
-          <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
-                Histórias Cadastradas
-              </h2>
-              <span className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums">
-                {stories.length} no catálogo
-              </span>
-            </div>
+          {(() => {
+            const filteredAdminStories = filterStoriesByCategory(
+              stories,
+              storyCategoryFilter
+            );
+            const filterTabs: { name: CategoryFilter; count: number }[] = [
+              { name: 'Todas', count: stories.length },
+              ...categories.map((cat) => ({
+                name: cat.name as CategoryFilter,
+                count: categoryCounts[cat.name] ?? 0,
+              })),
+            ];
 
-            {storyListNotice && (
-              <div
-                role="status"
-                aria-live="polite"
-                data-testid="story-list-notice"
-                className={`rounded-xl p-3 text-xs font-bold flex items-start justify-between gap-2 border ${
-                  storyListNotice.type === 'success'
-                    ? 'bg-[#16A34A]/15 border-[#16A34A]/35 text-[#15803D] dark:text-[#4ADE80]'
-                    : 'bg-[#FC2E5E]/15 border-[#FC2E5E]/35 text-[#C50606] dark:text-[#FC2E5E]'
-                }`}
-              >
-                <div className="flex items-start gap-2 min-w-0">
-                  {storyListNotice.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  )}
-                  <span className="break-words">{storyListNotice.message}</span>
+            return (
+              <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+                    Histórias Cadastradas
+                  </h2>
+                  <span
+                    data-testid="admin-stories-count"
+                    className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums"
+                  >
+                    {storyCategoryFilter === 'Todas'
+                      ? `${stories.length} no catálogo`
+                      : `${filteredAdminStories.length} de ${stories.length} no catálogo`}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setStoryListNotice(null)}
-                  aria-label="Fechar notificação"
-                  className="p-0.5 rounded hover:opacity-75 shrink-0"
+
+                {/* Dynamic Horizontal Category Filter Pills */}
+                <div
+                  data-testid="admin-stories-category-filters"
+                  role="group"
+                  aria-label="Filtrar histórias cadastradas por categoria"
+                  className="flex items-center gap-1.5 w-full overflow-x-auto overscroll-x-contain no-scrollbar pb-1"
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+                  {filterTabs.map((tab) => {
+                    const isActive = storyCategoryFilter === tab.name;
+                    return (
+                      <button
+                        key={tab.name}
+                        type="button"
+                        aria-pressed={isActive}
+                        data-testid={`admin-story-filter-${tab.name}`}
+                        onClick={() => setStoryCategoryFilter(tab.name)}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-all tabular-nums ${
+                          isActive
+                            ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-xs'
+                            : 'bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
+                        }`}
+                      >
+                        {tab.name} ({tab.count})
+                      </button>
+                    );
+                  })}
+                </div>
 
-            {stories.length === 0 ? (
-              <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
-                Nenhuma história publicada no Supabase ainda. Envie o primeiro
-                PDF ao lado!
-              </p>
-            ) : (
-              <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
-                {stories.map((story) => {
-                  const isFree = story.accessType === 'gratis';
-                  const isConfirming = confirmDeleteStoryId === story.id;
-                  const isEditing = editingStoryId === story.id;
-                  const isBusy = busyStoryId === story.id;
+                {storyListNotice && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="story-list-notice"
+                    className={`rounded-xl p-3 text-xs font-bold flex items-start justify-between gap-2 border ${
+                      storyListNotice.type === 'success'
+                        ? 'bg-[#16A34A]/15 border-[#16A34A]/35 text-[#15803D] dark:text-[#4ADE80]'
+                        : 'bg-[#FC2E5E]/15 border-[#FC2E5E]/35 text-[#C50606] dark:text-[#FC2E5E]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      {storyListNotice.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span className="break-words">{storyListNotice.message}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStoryListNotice(null)}
+                      aria-label="Fechar notificação"
+                      className="p-0.5 rounded hover:opacity-75 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
 
-                  return (
-                    <div key={story.id} className="py-3.5 first:pt-0 last:pb-0 space-y-3">
+                {stories.length === 0 ? (
+                  <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8] py-6 text-center">
+                    Nenhuma história publicada no Supabase ainda. Envie o primeiro
+                    PDF ao lado!
+                  </p>
+                ) : filteredAdminStories.length === 0 ? (
+                  <div className="py-6 text-center space-y-2.5">
+                    <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8]">
+                      Nenhuma história cadastrada em{' '}
+                      <strong className="text-[#022359] dark:text-[#F1F5F9]">
+                        {storyCategoryFilter}
+                      </strong>{' '}
+                      ainda.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setStoryCategoryFilter('Todas')}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] text-xs font-bold text-[#005EB2] dark:text-[#FBD705] hover:border-[#005EB2] dark:hover:border-[#FBD705] transition-colors"
+                    >
+                      Ver todas ({stories.length})
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
+                    {filteredAdminStories.map((story) => {
+                      const isFree = story.accessType === 'gratis';
+                      const isConfirming = confirmDeleteStoryId === story.id;
+                      const isEditing = editingStoryId === story.id;
+                      const isBusy = busyStoryId === story.id;
+
+                      return (
+                        <div key={story.id} className="py-3.5 first:pt-0 last:pb-0 space-y-3">
                       <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div className="w-11 aspect-[3/4] rounded-lg overflow-hidden shrink-0 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]">
@@ -1772,7 +1850,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 })}
               </div>
             )}
-          </section>
+              </section>
+            );
+          })()}
         </div>
       )}
 
