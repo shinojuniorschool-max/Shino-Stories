@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Loader2, LogIn, Moon, Sun, UserCheck } from 'lucide-react';
 import type {
+  AgeRangeFilter,
   AppTab,
   CategoryFilter,
   CategoryItem,
@@ -55,6 +56,8 @@ function ShinoStoryAppShell() {
   );
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilter>('Todas');
+  const [selectedAgeRange, setSelectedAgeRange] =
+    useState<AgeRangeFilter>('Todas idades');
 
   const [stories, setStories] = useState<Story[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
@@ -354,6 +357,7 @@ function ShinoStoryAppShell() {
             onClick={() => {
               handleSelectPublicTab('estante');
               setSelectedCategory('Todas');
+              setSelectedAgeRange('Todas idades');
             }}
             aria-label="Shino Stories — voltar para o início da Estante"
             className="text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FBD705] rounded-xl min-w-0 shrink"
@@ -447,6 +451,8 @@ function ShinoStoryAppShell() {
                 categories={categories}
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
+                selectedAgeRange={selectedAgeRange}
+                onSelectAgeRange={setSelectedAgeRange}
                 passState={passState}
                 studentSession={studentSession}
                 loadError={loadError}

@@ -24,10 +24,12 @@ import {
   ExternalLink,
   Calendar,
   RefreshCw,
+  Search,
 } from 'lucide-react';
 import type {
   AccessType,
   AgeRange,
+  AgeRangeFilter,
   CategoryFilter,
   CategoryItem,
   PassSettings,
@@ -41,8 +43,11 @@ import type {
   UploadStoryInput,
 } from '../services/storageService';
 import {
+  AGE_RANGE_OPTIONS,
   canDeleteCategory,
+  countStoriesByAgeRange,
   countStoriesByCategory,
+  filterStories,
   filterStoriesByCategory,
   formatDateBR,
   hashAdminPin,
@@ -165,6 +170,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   );
   const [storyCategoryFilter, setStoryCategoryFilter] =
     useState<CategoryFilter>('Todas');
+  const [storyAgeFilter, setStoryAgeFilter] =
+    useState<AgeRangeFilter>('Todas idades');
+  const [storySearchQuery, setStorySearchQuery] = useState('');
   const [ageRange, setAgeRange] = useState<AgeRange>('5-7 anos');
   const [accessType, setAccessType] = useState<AccessType>('exclusivo');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -1260,8 +1268,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </label>
                   <select
                     id="story-age"
+                    data-testid="upload-age-select"
                     value={ageRange}
-                    onChange={(e) => setAgeRange(e.target.value as AgeRange)}
+                    onChange={(e) => {
+                      const nextAge = e.target.value as AgeRange;
+                      setAgeRange(nextAge);
+                      setStoryAgeFilter(nextAge);
+                    }}
                     className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
                   >
                     <option value="5-7 anos">5-7 anos</option>
@@ -1425,15 +1438,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Registered Stories Management List */}
           {(() => {
-            const filteredAdminStories = filterStoriesByCategory(
+            const categoryFilteredStories = filterStoriesByCategory(
               stories,
               storyCategoryFilter
             );
+            const ageCountsInCategory = countStoriesByAgeRange(
+              categoryFilteredStories
+            );
+            const filteredAdminStories = filterStories(stories, {
+              category: storyCategoryFilter,
+              ageRange: storyAgeFilter,
+              searchQuery: storySearchQuery,
+            });
+            const hasActiveAdminFilter =
+              storyCategoryFilter !== 'Todas' ||
+              storyAgeFilter !== 'Todas idades' ||
+              storySearchQuery.trim().length > 0;
             const filterTabs: { name: CategoryFilter; count: number }[] = [
               { name: 'Todas', count: stories.length },
               ...categories.map((cat) => ({
                 name: cat.name as CategoryFilter,
                 count: categoryCounts[cat.name] ?? 0,
+              })),
+            ];
+            const ageFilterTabs: { name: AgeRangeFilter; count: number }[] = [
+              { name: 'Todas idades', count: categoryFilteredStories.length },
+              ...AGE_RANGE_OPTIONS.map((age) => ({
+                name: age as AgeRangeFilter,
+                count: ageCountsInCategory[age] ?? 0,
               })),
             ];
 
@@ -1447,38 +1479,97 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     data-testid="admin-stories-count"
                     className="text-xs font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums"
                   >
-                    {storyCategoryFilter === 'Todas'
+                    {!hasActiveAdminFilter
                       ? `${stories.length} no catálogo`
                       : `${filteredAdminStories.length} de ${stories.length} no catálogo`}
                   </span>
                 </div>
 
                 {/* Dynamic Wrapping Category Filter Pills (100% visible across multiple lines) */}
-                <div
-                  data-testid="admin-stories-category-filters"
-                  role="group"
-                  aria-label="Filtrar histórias cadastradas por categoria"
-                  className="flex flex-wrap items-center gap-2 w-full"
-                >
-                  {filterTabs.map((tab) => {
-                    const isActive = storyCategoryFilter === tab.name;
-                    return (
+                <div className="space-y-2.5">
+                  <div
+                    data-testid="admin-stories-category-filters"
+                    role="group"
+                    aria-label="Filtrar histórias cadastradas por categoria"
+                    className="flex flex-wrap items-center gap-2 w-full"
+                  >
+                    {filterTabs.map((tab) => {
+                      const isActive = storyCategoryFilter === tab.name;
+                      return (
+                        <button
+                          key={tab.name}
+                          type="button"
+                          aria-pressed={isActive}
+                          data-testid={`admin-story-filter-${tab.name}`}
+                          onClick={() => setStoryCategoryFilter(tab.name)}
+                          className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-all tabular-nums ${
+                            isActive
+                              ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-xs'
+                              : 'bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
+                          }`}
+                        >
+                          {tab.name} ({tab.count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Discreet Wrapping Age-Range Filter Pills (synced with upload form select) */}
+                  <div
+                    data-testid="admin-stories-age-filters"
+                    role="group"
+                    aria-label="Filtrar histórias cadastradas por faixa etária"
+                    className="flex flex-wrap items-center gap-1.5 w-full"
+                  >
+                    {ageFilterTabs.map((tab) => {
+                      const isActive = storyAgeFilter === tab.name;
+                      return (
+                        <button
+                          key={tab.name}
+                          type="button"
+                          aria-pressed={isActive}
+                          data-testid={`admin-story-age-filter-${tab.name}`}
+                          onClick={() => setStoryAgeFilter(tab.name)}
+                          className={`min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border transition-all tabular-nums ${
+                            isActive
+                              ? 'bg-[#022359] dark:bg-[#FBD705] text-white dark:text-[#08142B] border-[#022359] dark:border-[#FBD705] shadow-xs'
+                              : 'bg-[#E7F1F9]/75 dark:bg-[#0B1A33]/80 text-[#022359]/80 dark:text-[#CBD5E1] border-[#C4DCF2]/85 dark:border-[#243B61]/85 hover:border-[#005EB2] dark:hover:border-[#FBD705]/70 dark:hover:text-white'
+                          }`}
+                        >
+                          {tab.name} ({tab.count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Optional Quick Title Search */}
+                  <div className="relative w-full">
+                    <Search
+                      aria-hidden="true"
+                      className="w-4 h-4 text-[#022359]/50 dark:text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    />
+                    <input
+                      type="text"
+                      enterKeyHint="search"
+                      data-testid="admin-story-search-input"
+                      aria-label="Buscar história cadastrada pelo título"
+                      placeholder="Buscar título..."
+                      value={storySearchQuery}
+                      onChange={(e) => setStorySearchQuery(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl bg-[#E7F1F9]/75 dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.18)] pl-9 pr-9 text-xs font-semibold text-[#022359] dark:text-[#E7F1F9] placeholder:text-[#022359]/50 dark:placeholder:text-[#94A3B8]/80 focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                    />
+                    {storySearchQuery.trim().length > 0 && (
                       <button
-                        key={tab.name}
                         type="button"
-                        aria-pressed={isActive}
-                        data-testid={`admin-story-filter-${tab.name}`}
-                        onClick={() => setStoryCategoryFilter(tab.name)}
-                        className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-all tabular-nums ${
-                          isActive
-                            ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-xs'
-                            : 'bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
-                        }`}
+                        onClick={() => setStorySearchQuery('')}
+                        aria-label="Limpar busca por título"
+                        data-testid="admin-story-search-clear"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#022359]/60 dark:text-[#94A3B8] hover:text-[#022359] dark:hover:text-white transition-colors"
                       >
-                        {tab.name} ({tab.count})
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
                 </div>
 
                 {storyListNotice && (
@@ -1519,15 +1610,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 ) : filteredAdminStories.length === 0 ? (
                   <div className="py-6 text-center space-y-2.5">
                     <p className="text-sm text-[#022359]/70 dark:text-[#94A3B8]">
-                      Nenhuma história cadastrada em{' '}
-                      <strong className="text-[#022359] dark:text-[#F1F5F9]">
-                        {storyCategoryFilter}
-                      </strong>{' '}
-                      ainda.
+                      Nenhuma história encontrada
+                      {storyCategoryFilter !== 'Todas' && (
+                        <>
+                          {' '}
+                          em{' '}
+                          <strong className="text-[#022359] dark:text-[#F1F5F9]">
+                            {storyCategoryFilter}
+                          </strong>
+                        </>
+                      )}
+                      {storyAgeFilter !== 'Todas idades' && (
+                        <>
+                          {' '}
+                          para{' '}
+                          <strong className="text-[#022359] dark:text-[#F1F5F9]">
+                            {storyAgeFilter}
+                          </strong>
+                        </>
+                      )}
+                      {storySearchQuery.trim() && (
+                        <>
+                          {' '}
+                          com{' '}
+                          <strong className="text-[#022359] dark:text-[#F1F5F9]">
+                            &ldquo;{storySearchQuery.trim()}&rdquo;
+                          </strong>
+                        </>
+                      )}
+                      .
                     </p>
                     <button
                       type="button"
-                      onClick={() => setStoryCategoryFilter('Todas')}
+                      onClick={() => {
+                        setStoryCategoryFilter('Todas');
+                        setStoryAgeFilter('Todas idades');
+                        setStorySearchQuery('');
+                      }}
                       className="min-h-[36px] px-3.5 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] text-xs font-bold text-[#005EB2] dark:text-[#FBD705] hover:border-[#005EB2] dark:hover:border-[#FBD705] transition-colors"
                     >
                       Ver todas ({stories.length})

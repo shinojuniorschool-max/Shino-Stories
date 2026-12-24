@@ -5,11 +5,13 @@ import {
   canDeleteCategory,
   canReadStory,
   clampPageNumber,
+  countStoriesByAgeRange,
   countStoriesByCategory,
   createActivatedPass,
   createFreeModePass,
   escapeLikePattern,
   extractStoragePathFromPublicUrl,
+  filterStories,
   filterStoriesByCategory,
   formatDateBR,
   generateDemoPixCopyPaste,
@@ -21,6 +23,7 @@ import {
   isSafeMediaUrl,
   isValidEmail,
   normalizeCategoryName,
+  normalizeSearchText,
   renameCategoryOnStories,
   resolveConfiguredAdminPin,
   selectFeaturedStory,
@@ -230,6 +233,96 @@ test('filterStoriesByCategory, countStoriesByCategory, and dynamic category help
   const renamed = renameCategoryOnStories(mockStories, 'Inglês', 'Inglês Kids');
   assert.equal(renamed[1].category, 'Inglês Kids');
   assert.equal(renamed[0].category, 'Gibis da Luísa');
+});
+
+test('countStoriesByAgeRange and combined filterStories (category + ageRange + title search) work accurately', () => {
+  const catalog: Story[] = [
+    {
+      id: '1',
+      title: 'Números até 10',
+      category: 'Inglês',
+      ageRange: '5-7 anos',
+      isFree: true,
+      accessType: 'gratis',
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/1.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/1.jpg',
+      pageCount: 6,
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: '2',
+      title: 'Verb To Be Adventure',
+      category: 'Inglês',
+      ageRange: '8-10 anos',
+      isFree: false,
+      accessType: 'exclusivo',
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/2.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/2.jpg',
+      pageCount: 8,
+      createdAt: '2026-01-02T00:00:00Z',
+    },
+    {
+      id: '3',
+      title: 'História da Luísa na Escola',
+      category: 'Gibis da Luísa',
+      ageRange: '8-10 anos',
+      isFree: false,
+      accessType: 'exclusivo',
+      pdfUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/pdfs/3.pdf',
+      coverUrl: 'https://demo.supabase.co/storage/v1/object/public/comics/covers/3.jpg',
+      pageCount: 10,
+      createdAt: '2026-01-03T00:00:00Z',
+    },
+  ];
+
+  // Counts across full catalog
+  assert.deepEqual(countStoriesByAgeRange(catalog), {
+    '5-7 anos': 1,
+    '8-10 anos': 2,
+  });
+
+  // Counts scoped within selected category "Inglês"
+  const inglesStories = filterStoriesByCategory(catalog, 'Inglês');
+  assert.deepEqual(countStoriesByAgeRange(inglesStories), {
+    '5-7 anos': 1,
+    '8-10 anos': 1,
+  });
+
+  // Age range filter alone
+  assert.deepEqual(
+    filterStories(catalog, { ageRange: '8-10 anos' }).map((s) => s.id),
+    ['2', '3']
+  );
+
+  // Combined category + age range filter
+  assert.deepEqual(
+    filterStories(catalog, {
+      category: 'Inglês',
+      ageRange: '8-10 anos',
+    }).map((s) => s.id),
+    ['2']
+  );
+
+  // Accent- and case-insensitive title search
+  assert.equal(normalizeSearchText('  Números   Luísa '), 'numeros   luisa');
+  assert.deepEqual(
+    filterStories(catalog, { searchQuery: 'numeros' }).map((s) => s.id),
+    ['1']
+  );
+  assert.deepEqual(
+    filterStories(catalog, {
+      ageRange: '8-10 anos',
+      searchQuery: 'luisa',
+    }).map((s) => s.id),
+    ['3']
+  );
+  assert.deepEqual(
+    filterStories(catalog, {
+      category: 'Inglês',
+      searchQuery: 'luisa',
+    }),
+    []
+  );
 });
 
 test('Supabase storage path extraction, URL safety, LIKE escaping, and filename slugging', () => {

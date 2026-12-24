@@ -13,6 +13,8 @@ export type CategoryFilter = 'Todas' | StoryCategory;
 
 export type AgeRange = '5-7 anos' | '8-10 anos';
 
+export type AgeRangeFilter = 'Todas idades' | AgeRange;
+
 export type AccessType = 'gratis' | 'exclusivo';
 
 export type AppTab = 'estante' | 'categorias' | 'passe' | 'admin';

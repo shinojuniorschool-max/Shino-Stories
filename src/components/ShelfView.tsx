@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type {
+  AgeRangeFilter,
   CategoryFilter,
   CategoryItem,
   PassState,
@@ -17,8 +18,9 @@ import type {
   StudentSession,
 } from '../types/story';
 import {
+  AGE_RANGE_FILTERS,
   canReadStory,
-  filterStoriesByCategory,
+  filterStories,
   hasFullLibraryAccess,
   selectFeaturedStory,
 } from '../utils/accessRules';
@@ -30,6 +32,8 @@ interface ShelfViewProps {
   categories: CategoryItem[];
   selectedCategory: CategoryFilter;
   onSelectCategory: (cat: CategoryFilter) => void;
+  selectedAgeRange: AgeRangeFilter;
+  onSelectAgeRange: (age: AgeRangeFilter) => void;
   passState: PassState;
   studentSession: StudentSession | null;
   loadError: string | null;
@@ -44,6 +48,8 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
   categories,
   selectedCategory,
   onSelectCategory,
+  selectedAgeRange,
+  onSelectAgeRange,
   passState,
   studentSession,
   loadError,
@@ -61,7 +67,10 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
     'Todas',
     ...categories.map((cat) => cat.name),
   ];
-  const filteredStories = filterStoriesByCategory(stories, selectedCategory);
+  const filteredStories = filterStories(stories, {
+    category: selectedCategory,
+    ageRange: selectedAgeRange,
+  });
   const featuredStory = selectFeaturedStory(stories);
 
   return (
@@ -180,34 +189,69 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         </section>
       )}
 
-      {/* Interactive Category Filter Row (horizontal scroll isolated inside this container) */}
-      {categories.length > 0 && (
+      {/* Interactive Category & Age-Range Filters */}
+      <div className="w-full max-w-full min-w-0 box-border space-y-2.5">
+        {categories.length > 0 && (
+          <section
+            aria-label="Filtrar histórias por categoria"
+            className="w-full max-w-full min-w-0 box-border overflow-hidden"
+          >
+            <div className="flex items-center gap-2 w-full max-w-full overflow-x-auto overscroll-x-contain no-scrollbar pb-1">
+              {categoryFilters.map((category) => {
+                const isActive = selectedCategory === category;
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() => onSelectCategory(category)}
+                    aria-pressed={isActive}
+                    className={`min-h-[42px] px-4 py-2 rounded-full text-sm font-bold whitespace-nowrap shrink-0 transition-all border ${
+                      isActive
+                        ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-sm'
+                        : 'bg-white dark:bg-[#112240] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
+                    }`}
+                  >
+                    {category}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Discreet Age-Range Filter Pills for Parents & Kids */}
         <section
-          aria-label="Filtrar histórias por categoria"
-          className="w-full max-w-full min-w-0 box-border overflow-hidden"
+          aria-label="Filtrar histórias por faixa etária"
+          className="w-full max-w-full min-w-0 box-border"
         >
-          <div className="flex items-center gap-2 w-full max-w-full overflow-x-auto overscroll-x-contain no-scrollbar pb-1">
-            {categoryFilters.map((category) => {
-              const isActive = selectedCategory === category;
+          <div
+            data-testid="shelf-age-filters"
+            role="group"
+            aria-label="Faixa etária"
+            className="flex flex-wrap items-center gap-1.5 w-full"
+          >
+            {AGE_RANGE_FILTERS.map((age) => {
+              const isActive = selectedAgeRange === age;
               return (
                 <button
-                  key={category}
+                  key={age}
                   type="button"
-                  onClick={() => onSelectCategory(category)}
+                  onClick={() => onSelectAgeRange(age)}
                   aria-pressed={isActive}
-                  className={`min-h-[42px] px-4 py-2 rounded-full text-sm font-bold whitespace-nowrap shrink-0 transition-all border ${
+                  data-testid={`shelf-age-filter-${age}`}
+                  className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap border transition-all ${
                     isActive
-                      ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-sm'
-                      : 'bg-white dark:bg-[#112240] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
+                      ? 'bg-[#022359] dark:bg-[#FBD705] text-white dark:text-[#08142B] border-[#022359] dark:border-[#FBD705] shadow-xs'
+                      : 'bg-white/85 dark:bg-[#112240]/85 text-[#022359]/80 dark:text-[#CBD5E1] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#FBD705]/70 dark:hover:text-white'
                   }`}
                 >
-                  {category}
+                  {age}
                 </button>
               );
             })}
           </div>
         </section>
-      )}
+      </div>
 
       {/* Bookshelf Grid (3:4 Vertical Covers) */}
       <section
@@ -262,15 +306,23 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
           <div className="rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-8 text-center">
             <BookOpen className="w-10 h-10 mx-auto text-[#005EB2] dark:text-[#FBD705] opacity-80" />
             <h3 className="mt-3 font-display text-lg font-bold text-[#022359] dark:text-[#F1F5F9]">
-              Novas histórias chegando nesta categoria!
+              Novas histórias chegando por aqui!
             </h3>
             <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8] max-w-sm mx-auto">
-              Em breve novas aventuras educativas em {selectedCategory} estarão
-              por aqui! Explore todas as histórias disponíveis na estante.
+              Em breve novas aventuras educativas
+              {selectedCategory !== 'Todas' ? ` em ${selectedCategory}` : ''}
+              {selectedAgeRange !== 'Todas idades'
+                ? ` para ${selectedAgeRange}`
+                : ''}{' '}
+              estarão por aqui! Explore todas as histórias disponíveis na
+              estante.
             </p>
             <button
               type="button"
-              onClick={() => onSelectCategory('Todas')}
+              onClick={() => {
+                onSelectCategory('Todas');
+                onSelectAgeRange('Todas idades');
+              }}
               className="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-[#005EB2] dark:bg-[#1D6FD6] text-white font-bold text-sm hover:bg-[#004c91] dark:hover:bg-[#257BE6] transition-colors"
             >
               Ver Todas as Histórias

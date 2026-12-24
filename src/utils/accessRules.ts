@@ -1,4 +1,6 @@
 import type {
+  AgeRange,
+  AgeRangeFilter,
   CategoryFilter,
   CategoryItem,
   PassState,
@@ -23,6 +25,16 @@ export const CATEGORY_FILTERS: readonly CategoryFilter[] = [
   'Todas',
   ...DEFAULT_STORY_CATEGORIES,
 ];
+
+export const AGE_RANGE_OPTIONS: readonly AgeRange[] = [
+  '5-7 anos',
+  '8-10 anos',
+] as const;
+
+export const AGE_RANGE_FILTERS: readonly AgeRangeFilter[] = [
+  'Todas idades',
+  ...AGE_RANGE_OPTIONS,
+] as const;
 
 /**
  * Adds N calendar months cleanly to a Date without overflowing day-of-month.
@@ -161,6 +173,73 @@ export function filterStoriesByCategory(
 ): Story[] {
   if (category === 'Todas') return stories;
   return stories.filter((s) => s.category === category);
+}
+
+/**
+ * Normalizes text for accent- and case-insensitive title search.
+ */
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Counts stories by age range (5-7 anos, 8-10 anos) within the provided list.
+ */
+export function countStoriesByAgeRange(
+  stories: readonly Story[]
+): Record<AgeRange, number> {
+  const counts: Record<AgeRange, number> = {
+    '5-7 anos': 0,
+    '8-10 anos': 0,
+  };
+  for (const story of stories) {
+    if (story.ageRange === '5-7 anos' || story.ageRange === '8-10 anos') {
+      counts[story.ageRange] += 1;
+    }
+  }
+  return counts;
+}
+
+export interface StoryFilterOptions {
+  category?: CategoryFilter;
+  ageRange?: AgeRangeFilter;
+  searchQuery?: string;
+}
+
+/**
+ * Filters stories by optional category, age range, and title search query,
+ * preserving the original pedagogical ascending order.
+ */
+export function filterStories(
+  stories: Story[],
+  options: StoryFilterOptions = {}
+): Story[] {
+  const {
+    category = 'Todas',
+    ageRange = 'Todas idades',
+    searchQuery = '',
+  } = options;
+  const normalizedQuery = normalizeSearchText(searchQuery);
+
+  return stories.filter((story) => {
+    if (category !== 'Todas' && story.category !== category) {
+      return false;
+    }
+    if (ageRange !== 'Todas idades' && story.ageRange !== ageRange) {
+      return false;
+    }
+    if (
+      normalizedQuery.length > 0 &&
+      !normalizeSearchText(story.title).includes(normalizedQuery)
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
 
 /**
