@@ -1453,12 +1453,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </span>
                 </div>
 
-                {/* Dynamic Horizontal Category Filter Pills */}
+                {/* Dynamic Wrapping Category Filter Pills (100% visible across multiple lines) */}
                 <div
                   data-testid="admin-stories-category-filters"
                   role="group"
                   aria-label="Filtrar histórias cadastradas por categoria"
-                  className="flex items-center gap-1.5 w-full overflow-x-auto overscroll-x-contain no-scrollbar pb-1"
+                  className="flex flex-wrap items-center gap-2 w-full"
                 >
                   {filterTabs.map((tab) => {
                     const isActive = storyCategoryFilter === tab.name;
@@ -1469,7 +1469,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         aria-pressed={isActive}
                         data-testid={`admin-story-filter-${tab.name}`}
                         onClick={() => setStoryCategoryFilter(tab.name)}
-                        className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-all tabular-nums ${
+                        className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-all tabular-nums ${
                           isActive
                             ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-xs'
                             : 'bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
