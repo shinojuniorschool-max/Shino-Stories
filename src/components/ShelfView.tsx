@@ -193,14 +193,19 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         </section>
       )}
 
-      {/* Interactive Category & Age-Range Filters */}
+      {/* Interactive Category & Age-Range Filters (multi-line wrap, 100% visible) */}
       <div className="w-full max-w-full min-w-0 box-border space-y-2.5">
         {categories.length > 0 && (
           <section
             aria-label="Filtrar histórias por categoria"
-            className="w-full max-w-full min-w-0 box-border overflow-hidden"
+            className="w-full max-w-full min-w-0 box-border"
           >
-            <div className="flex items-center gap-2 w-full max-w-full overflow-x-auto overscroll-x-contain no-scrollbar pb-1">
+            <div
+              data-testid="shelf-category-filters"
+              role="group"
+              aria-label="Categorias"
+              className="flex flex-wrap gap-2 items-center w-full"
+            >
               {categoryFilters.map((category) => {
                 const isActive = selectedCategory === category;
                 return (
@@ -209,7 +214,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                     type="button"
                     onClick={() => onSelectCategory(category)}
                     aria-pressed={isActive}
-                    className={`min-h-[42px] px-4 py-2 rounded-full text-sm font-bold whitespace-nowrap shrink-0 transition-all border ${
+                    className={`max-w-full min-h-[34px] sm:min-h-[40px] px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-bold leading-tight transition-all border ${
                       isActive
                         ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-sm'
                         : 'bg-white dark:bg-[#112240] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
@@ -232,7 +237,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
             data-testid="shelf-age-filters"
             role="group"
             aria-label="Faixa etária"
-            className="flex flex-wrap items-center gap-1.5 w-full"
+            className="flex flex-wrap gap-2 items-center w-full"
           >
             {AGE_RANGE_FILTERS.map((age) => {
               const isActive = selectedAgeRange === age;
@@ -243,7 +248,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                   onClick={() => onSelectAgeRange(age)}
                   aria-pressed={isActive}
                   data-testid={`shelf-age-filter-${age}`}
-                  className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap border transition-all ${
+                  className={`max-w-full min-h-[32px] sm:min-h-[34px] px-3 py-1 rounded-full text-xs font-bold leading-tight border transition-all ${
                     isActive
                       ? 'bg-[#022359] dark:bg-[#FBD705] text-white dark:text-[#08142B] border-[#022359] dark:border-[#FBD705] shadow-xs'
                       : 'bg-white/85 dark:bg-[#112240]/85 text-[#022359]/80 dark:text-[#CBD5E1] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#FBD705]/70 dark:hover:text-white'
