@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Play } from 'lucide-react';
 import type { Story } from '../types/story';
 import { isSafeMediaUrl } from '../utils/accessRules';
+import { isVideoStory, isYouTubeThumbnailUrl } from '../utils/youtubeHelpers';
 
 interface StoryCoverArtProps {
   story: Story;
@@ -14,6 +15,8 @@ export const StoryCoverArt: React.FC<StoryCoverArtProps> = ({
 }) => {
   const [imageError, setImageError] = useState(false);
   const validCoverUrl = isSafeMediaUrl(story.coverUrl) && !imageError;
+  const isYtThumb = isYouTubeThumbnailUrl(story.coverUrl);
+  const isVideo = isVideoStory(story);
 
   if (validCoverUrl) {
     return (
@@ -22,11 +25,17 @@ export const StoryCoverArt: React.FC<StoryCoverArtProps> = ({
       >
         <img
           src={story.coverUrl}
-          alt={`Capa do gibi ${story.title}`}
+          alt={
+            isVideo
+              ? `Capa do vídeo ${story.title}`
+              : `Capa do gibi ${story.title}`
+          }
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setImageError(true)}
-          className="w-full h-full object-cover object-top"
+          className={`w-full h-full object-cover ${
+            isYtThumb ? 'object-center scale-[1.22]' : 'object-top'
+          }`}
         />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/70 via-black/25 to-transparent" />
       </div>
@@ -44,7 +53,11 @@ export const StoryCoverArt: React.FC<StoryCoverArtProps> = ({
       </div>
 
       <div className="w-14 h-14 rounded-2xl bg-[#FBD705]/20 border border-[#FBD705]/60 text-[#FBD705] flex items-center justify-center shadow-inner">
-        <BookOpen className="w-7 h-7" />
+        {isVideo ? (
+          <Play className="w-7 h-7 fill-current ml-0.5" />
+        ) : (
+          <BookOpen className="w-7 h-7" />
+        )}
       </div>
 
       <div className="w-full">

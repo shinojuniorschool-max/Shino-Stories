@@ -26,6 +26,7 @@ import {
   type UpdatePassSettingsInput,
   type UpdateStoryInput,
   type UploadStoryInput,
+  type UploadVideoStoryInput,
 } from './services/storageService';
 import {
   canReadStory,
@@ -42,6 +43,7 @@ import {
   DEFAULT_FOREGROUND_REFRESH_COOLDOWN_MS,
   shouldTriggerForegroundRefresh,
 } from './utils/freshCatalog';
+import { isVideoStory } from './utils/youtubeHelpers';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { BottomNav, type PublicTab } from './components/BottomNav';
@@ -51,6 +53,7 @@ import { PassView } from './components/PassView';
 import { AdminView } from './components/AdminView';
 import { LockedStoryModal } from './components/LockedStoryModal';
 import { AccountModal } from './components/AccountModal';
+import { VideoPlayerModal } from './components/VideoPlayerModal';
 const StoryReader = lazy(() =>
   import('./components/StoryReader').then((m) => ({ default: m.StoryReader }))
 );
@@ -291,6 +294,11 @@ function ShinoStoryAppShell() {
   // Admin: Stories CRUD (Supabase "stories" + Storage bucket "comics")
   const handleUploadPdfStory = async (input: UploadStoryInput) => {
     const created = await storageService.uploadPdfStory(input);
+    setStories((prev) => [...prev, created]);
+  };
+
+  const handleUploadVideoStory = async (input: UploadVideoStoryInput) => {
+    const created = await storageService.uploadVideoStory(input);
     setStories((prev) => [...prev, created]);
   };
 
@@ -593,6 +601,7 @@ function ShinoStoryAppShell() {
                 students={students}
                 passSettings={passSettings}
                 onUploadPdfStory={handleUploadPdfStory}
+                onUploadVideoStory={handleUploadVideoStory}
                 onUpdateStory={handleUpdateStory}
                 onToggleStoryAccess={handleToggleStoryAccess}
                 onDeleteStory={handleDeleteStory}
@@ -643,24 +652,30 @@ function ShinoStoryAppShell() {
         }}
       />
 
-      {/* Fullscreen-Capable Storybook & PDF Reader (lazy-loaded on demand) */}
-      {readingStory && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 pt-safe pb-safe min-h-screen-safe flex flex-col items-center justify-center gap-3 bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9]">
-              <Loader2 className="w-9 h-9 animate-spin text-[#1D6FD6] dark:text-[#FBD705]" />
-              <p className="font-display font-bold text-base">
-                Abrindo leitor de gibi...
-              </p>
-            </div>
-          }
-        >
-          <StoryReader
+      {/* Fullscreen Video Player (YouTube Unlisted) or PDF Storybook Reader */}
+      {readingStory &&
+        (isVideoStory(readingStory) ? (
+          <VideoPlayerModal
             story={readingStory}
             onClose={() => setReadingStory(null)}
           />
-        </Suspense>
-      )}
+        ) : (
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 pt-safe pb-safe min-h-screen-safe flex flex-col items-center justify-center gap-3 bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9]">
+                <Loader2 className="w-9 h-9 animate-spin text-[#1D6FD6] dark:text-[#FBD705]" />
+                <p className="font-display font-bold text-base">
+                  Abrindo leitor de gibi...
+                </p>
+              </div>
+            }
+          >
+            <StoryReader
+              story={readingStory}
+              onClose={() => setReadingStory(null)}
+            />
+          </Suspense>
+        ))}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import type {
   AgeRange,
   CategoryItem,
+  MediaType,
   PassSettings,
   PassState,
   Story,
@@ -19,6 +20,13 @@ import {
   buildAudioStoragePath,
   isValidAudioUrl,
 } from '../utils/audioHelpers';
+import {
+  buildYouTubeThumbnailUrl,
+  extractYouTubeVideoId,
+  isYouTubeThumbnailUrl,
+  normalizeMediaType,
+  validateCoverImageFile,
+} from '../utils/youtubeHelpers';
 import {
   DEFAULT_PASS_SETTINGS,
   normalizePassSettingsRow,
@@ -57,11 +65,24 @@ export interface UploadStoryInput {
   audioFile?: File | null;
 }
 
+export interface UploadVideoStoryInput {
+  title: string;
+  category: string;
+  ageRange: AgeRange;
+  isFree: boolean;
+  videoUrl: string;
+  coverFile?: File | null;
+}
+
 export interface UpdateStoryInput {
   title: string;
   category: string;
   ageRange: AgeRange;
   isFree: boolean;
+  mediaType?: MediaType;
+  videoUrl?: string | null;
+  coverFile?: File | null;
+  useYoutubeThumbnail?: boolean;
   audioFile?: File | null;
   removeAudio?: boolean;
 }
@@ -86,13 +107,17 @@ interface StoryRow {
   category: string;
   age_range: string | null;
   is_free: boolean | null;
+  media_type?: string | null;
   pdf_url: string | null;
+  video_url?: string | null;
   cover_url: string | null;
   audio_url?: string | null;
   page_count: number | null;
   created_at: string | null;
 }
 
+const STORY_SELECT_FULL =
+  'id, title, category, age_range, is_free, media_type, pdf_url, video_url, cover_url, audio_url, page_count, created_at';
 const STORY_SELECT_WITH_AUDIO =
   'id, title, category, age_range, is_free, pdf_url, cover_url, audio_url, page_count, created_at';
 const STORY_SELECT_LEGACY =
@@ -107,9 +132,31 @@ function isMissingAudioColumnError(error: { message?: string } | null): boolean 
   return msg.includes('audio_url') && (msg.includes('column') || msg.includes('schema'));
 }
 
+function isMissingVideoColumnsError(error: { message?: string } | null): boolean {
+  const msg = (error?.message ?? '').toLowerCase();
+  return (
+    (msg.includes('media_type') || msg.includes('video_url')) &&
+    (msg.includes('column') || msg.includes('schema'))
+  );
+}
+
 function isMissingExpiresColumnError(error: { message?: string } | null): boolean {
   const msg = (error?.message ?? '').toLowerCase();
   return msg.includes('expires_at') && (msg.includes('column') || msg.includes('schema'));
+}
+
+function getCoverFileExtension(file: File): { ext: string; contentType: string } {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.png') || file.type === 'image/png') {
+    return { ext: 'png', contentType: 'image/png' };
+  }
+  if (lower.endsWith('.webp') || file.type === 'image/webp') {
+    return { ext: 'webp', contentType: 'image/webp' };
+  }
+  if (lower.endsWith('.gif') || file.type === 'image/gif') {
+    return { ext: 'gif', contentType: 'image/gif' };
+  }
+  return { ext: 'jpg', contentType: 'image/jpeg' };
 }
 
 interface CategoryRow {
@@ -134,6 +181,10 @@ function mapStoryRow(row: StoryRow): Story {
   const isFree = Boolean(row.is_free);
   const ageRange: AgeRange =
     row.age_range === '8-10 anos' ? '8-10 anos' : '5-7 anos';
+  const mediaType = normalizeMediaType(row.media_type);
+  const cleanVideoUrl = row.video_url?.trim() || null;
+  const fallbackThumb =
+    mediaType === 'video' ? buildYouTubeThumbnailUrl(cleanVideoUrl) ?? '' : '';
   return {
     id: String(row.id),
     title: row.title,
@@ -141,8 +192,10 @@ function mapStoryRow(row: StoryRow): Story {
     ageRange,
     isFree,
     accessType: isFree ? 'gratis' : 'exclusivo',
+    mediaType,
     pdfUrl: row.pdf_url ?? '',
-    coverUrl: row.cover_url ?? '',
+    videoUrl: cleanVideoUrl,
+    coverUrl: row.cover_url?.trim() || fallbackThumb,
     audioUrl: isValidAudioUrl(row.audio_url) ? row.audio_url!.trim() : null,
     pageCount: Math.max(1, Number(row.page_count) || 1),
     createdAt: row.created_at ?? new Date().toISOString(),
@@ -174,6 +227,7 @@ export interface IStorageService {
   // Stories & Supabase Storage ("comics" bucket)
   loadStories(): Promise<Story[]>;
   uploadPdfStory(input: UploadStoryInput): Promise<Story>;
+  uploadVideoStory(input: UploadVideoStoryInput): Promise<Story>;
   updateStory(story: Story, input: UpdateStoryInput): Promise<Story>;
   updateStoryAccess(storyId: string, isFree: boolean): Promise<Story>;
   deleteStory(story: Story): Promise<void>;
@@ -231,27 +285,43 @@ export const storageService: IStorageService = {
     const supabase = getSupabaseClient();
     if (!supabase) return [];
 
-    const first = await supabase
+    const full = await supabase
       .from('stories')
-      .select(STORY_SELECT_WITH_AUDIO)
+      .select(STORY_SELECT_FULL)
       .order('created_at', { ascending: true });
 
-    if (first.error && isMissingAudioColumnError(first.error)) {
-      const fallback = await supabase
+    if (!full.error) {
+      return ((full.data ?? []) as StoryRow[]).map(mapStoryRow);
+    }
+
+    if (
+      isMissingVideoColumnsError(full.error) ||
+      isMissingAudioColumnError(full.error)
+    ) {
+      const withAudio = await supabase
         .from('stories')
-        .select(STORY_SELECT_LEGACY)
+        .select(STORY_SELECT_WITH_AUDIO)
         .order('created_at', { ascending: true });
-      if (fallback.error) {
-        throw new Error(`Erro ao carregar histórias: ${fallback.error.message}`);
+
+      if (!withAudio.error) {
+        return ((withAudio.data ?? []) as StoryRow[]).map(mapStoryRow);
       }
-      return ((fallback.data ?? []) as StoryRow[]).map(mapStoryRow);
+
+      if (isMissingAudioColumnError(withAudio.error)) {
+        const legacy = await supabase
+          .from('stories')
+          .select(STORY_SELECT_LEGACY)
+          .order('created_at', { ascending: true });
+        if (legacy.error) {
+          throw new Error(`Erro ao carregar histórias: ${legacy.error.message}`);
+        }
+        return ((legacy.data ?? []) as StoryRow[]).map(mapStoryRow);
+      }
+
+      throw new Error(`Erro ao carregar histórias: ${withAudio.error.message}`);
     }
 
-    if (first.error) {
-      throw new Error(`Erro ao carregar histórias: ${first.error.message}`);
-    }
-
-    return ((first.data ?? []) as StoryRow[]).map(mapStoryRow);
+    throw new Error(`Erro ao carregar histórias: ${full.error.message}`);
   },
 
   async uploadPdfStory(input: UploadStoryInput): Promise<Story> {
@@ -338,15 +408,28 @@ export const storageService: IStorageService = {
       page_count: input.pageCount,
     };
 
-    // 4. Insert metadata row into "stories" table (with optional audio_url)
+    // 4. Insert metadata row into "stories" table (with media_type='pdf' and optional audio_url)
     let insertResult = await supabase
       .from('stories')
       .insert({
         ...basePayload,
+        media_type: 'pdf',
+        video_url: null,
         audio_url: audioPublicUrl,
       })
-      .select(STORY_SELECT_WITH_AUDIO)
+      .select(STORY_SELECT_FULL)
       .single();
+
+    if (insertResult.error && isMissingVideoColumnsError(insertResult.error)) {
+      insertResult = await supabase
+        .from('stories')
+        .insert({
+          ...basePayload,
+          audio_url: audioPublicUrl,
+        })
+        .select(STORY_SELECT_WITH_AUDIO)
+        .single();
+    }
 
     if (
       insertResult.error &&
@@ -378,47 +461,200 @@ export const storageService: IStorageService = {
     return mapStoryRow(insertResult.data as StoryRow);
   },
 
-  async updateStory(story: Story, input: UpdateStoryInput): Promise<Story> {
+  async uploadVideoStory(input: UploadVideoStoryInput): Promise<Story> {
     const supabase = requireSupabaseClient();
-    let newAudioPath: string | null = null;
-    let nextAudioUrl: string | null | undefined = undefined;
-    const oldAudioPath = extractStoragePathFromPublicUrl(
-      story.audioUrl,
-      COMICS_BUCKET
-    );
+    const cleanVideoUrl = input.videoUrl.trim();
+    const videoId = extractYouTubeVideoId(cleanVideoUrl);
+    if (!videoId) {
+      throw new Error(
+        'Link do YouTube inválido. Cole um link válido do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).'
+      );
+    }
 
-    // 1. Upload replacement MP3 if provided
-    if (input.audioFile) {
+    let uploadedCoverPath: string | null = null;
+    let coverPublicUrl =
+      buildYouTubeThumbnailUrl(videoId) ??
+      `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+
+    // Upload optional custom cover image to public "comics" bucket
+    if (input.coverFile) {
+      const validationErr = validateCoverImageFile(input.coverFile);
+      if (validationErr) {
+        throw new Error(validationErr);
+      }
+      const slug = slugifyFilename(input.title);
       const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      newAudioPath = buildAudioStoragePath(input.title || story.title, stamp);
-      const { error: audioUploadError } = await supabase.storage
+      const { ext, contentType } = getCoverFileExtension(input.coverFile);
+      uploadedCoverPath = `covers/${slug}-${stamp}.${ext}`;
+
+      const { error: coverUploadError } = await supabase.storage
         .from(COMICS_BUCKET)
-        .upload(newAudioPath, input.audioFile, {
-          contentType: 'audio/mpeg',
+        .upload(uploadedCoverPath, input.coverFile, {
+          contentType,
           cacheControl: '3600',
           upsert: false,
         });
 
-      if (audioUploadError) {
+      if (coverUploadError) {
         throw new Error(
-          `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
+          `Erro ao enviar a capa do vídeo para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
         );
       }
 
-      const { data: audioUrlData } = supabase.storage
+      const { data: coverUrlData } = supabase.storage
         .from(COMICS_BUCKET)
-        .getPublicUrl(newAudioPath);
-      nextAudioUrl = audioUrlData.publicUrl;
-    } else if (input.removeAudio) {
-      nextAudioUrl = null;
+        .getPublicUrl(uploadedCoverPath);
+      coverPublicUrl = coverUrlData.publicUrl;
     }
+
+    const insertResult = await supabase
+      .from('stories')
+      .insert({
+        title: input.title.trim(),
+        category: input.category,
+        age_range: input.ageRange,
+        is_free: input.isFree,
+        media_type: 'video',
+        video_url: cleanVideoUrl,
+        pdf_url: null,
+        audio_url: null,
+        cover_url: coverPublicUrl,
+        page_count: 1,
+      })
+      .select(STORY_SELECT_FULL)
+      .single();
+
+    if (insertResult.error || !insertResult.data) {
+      if (uploadedCoverPath) {
+        await supabase.storage
+          .from(COMICS_BUCKET)
+          .remove([uploadedCoverPath])
+          .catch(() => undefined);
+      }
+      if (isMissingVideoColumnsError(insertResult.error)) {
+        throw new Error(
+          'As colunas "media_type" e "video_url" ainda não existem na tabela "stories" do Supabase.'
+        );
+      }
+      throw new Error(
+        `Erro ao salvar vídeo na tabela stories: ${
+          insertResult.error?.message ?? 'resposta vazia'
+        }`
+      );
+    }
+
+    return mapStoryRow(insertResult.data as StoryRow);
+  },
+
+  async updateStory(story: Story, input: UpdateStoryInput): Promise<Story> {
+    const supabase = requireSupabaseClient();
+    const targetMediaType: MediaType =
+      input.mediaType ?? story.mediaType ?? 'pdf';
+
+    let newAudioPath: string | null = null;
+    let newCoverPath: string | null = null;
+    let nextAudioUrl: string | null | undefined = undefined;
+    let nextCoverUrl: string | undefined = undefined;
+
+    const oldAudioPath = extractStoragePathFromPublicUrl(
+      story.audioUrl,
+      COMICS_BUCKET
+    );
+    const oldCoverPath = extractStoragePathFromPublicUrl(
+      story.coverUrl,
+      COMICS_BUCKET
+    );
 
     const baseUpdate: Record<string, unknown> = {
       title: input.title.trim(),
       category: input.category,
       age_range: input.ageRange,
       is_free: input.isFree,
+      media_type: targetMediaType,
     };
+
+    if (targetMediaType === 'video') {
+      const cleanVideoUrl = (input.videoUrl ?? story.videoUrl ?? '').trim();
+      const videoId = extractYouTubeVideoId(cleanVideoUrl);
+      if (!videoId) {
+        throw new Error(
+          'Link do YouTube inválido. Cole um link válido do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).'
+        );
+      }
+
+      baseUpdate.video_url = cleanVideoUrl;
+      baseUpdate.pdf_url = null;
+      nextAudioUrl = null;
+
+      if (input.coverFile) {
+        const validationErr = validateCoverImageFile(input.coverFile);
+        if (validationErr) {
+          throw new Error(validationErr);
+        }
+        const slug = slugifyFilename(input.title || story.title);
+        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const { ext, contentType } = getCoverFileExtension(input.coverFile);
+        newCoverPath = `covers/${slug}-${stamp}.${ext}`;
+
+        const { error: coverUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(newCoverPath, input.coverFile, {
+            contentType,
+            cacheControl: '3600',
+            upsert: false,
+          });
+
+        if (coverUploadError) {
+          throw new Error(
+            `Erro ao enviar a capa do vídeo para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
+          );
+        }
+
+        const { data: coverUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(newCoverPath);
+        nextCoverUrl = coverUrlData.publicUrl;
+      } else if (
+        input.useYoutubeThumbnail ||
+        !story.coverUrl ||
+        isYouTubeThumbnailUrl(story.coverUrl)
+      ) {
+        nextCoverUrl =
+          buildYouTubeThumbnailUrl(videoId) ??
+          `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+      }
+
+      if (nextCoverUrl !== undefined) {
+        baseUpdate.cover_url = nextCoverUrl;
+      }
+    } else {
+      // PDF story: preserve existing PDF + optional MP3 behavior
+      baseUpdate.video_url = null;
+      if (input.audioFile) {
+        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        newAudioPath = buildAudioStoragePath(input.title || story.title, stamp);
+        const { error: audioUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(newAudioPath, input.audioFile, {
+            contentType: 'audio/mpeg',
+            cacheControl: '3600',
+            upsert: false,
+          });
+
+        if (audioUploadError) {
+          throw new Error(
+            `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
+          );
+        }
+
+        const { data: audioUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(newAudioPath);
+        nextAudioUrl = audioUrlData.publicUrl;
+      } else if (input.removeAudio) {
+        nextAudioUrl = null;
+      }
+    }
 
     const updatePayload =
       nextAudioUrl !== undefined
@@ -429,25 +665,47 @@ export const storageService: IStorageService = {
       .from('stories')
       .update(updatePayload)
       .eq('id', story.id)
-      .select(STORY_SELECT_WITH_AUDIO)
+      .select(STORY_SELECT_FULL)
       .single();
 
     if (
       updateResult.error &&
-      isMissingAudioColumnError(updateResult.error) &&
-      nextAudioUrl === undefined
+      isMissingVideoColumnsError(updateResult.error) &&
+      targetMediaType === 'pdf'
     ) {
+      const { media_type: _mt, video_url: _vu, ...pdfOnlyPayload } = updatePayload;
       updateResult = await supabase
         .from('stories')
-        .update(baseUpdate)
+        .update(pdfOnlyPayload)
+        .eq('id', story.id)
+        .select(STORY_SELECT_WITH_AUDIO)
+        .single();
+    }
+
+    if (
+      updateResult.error &&
+      isMissingAudioColumnError(updateResult.error) &&
+      nextAudioUrl === undefined &&
+      targetMediaType === 'pdf'
+    ) {
+      const { media_type: _mt, video_url: _vu, ...legacyBase } = baseUpdate;
+      updateResult = await supabase
+        .from('stories')
+        .update(legacyBase)
         .eq('id', story.id)
         .select(STORY_SELECT_LEGACY)
         .single();
     }
 
     if (updateResult.error || !updateResult.data) {
-      if (newAudioPath) {
-        await supabase.storage.from(COMICS_BUCKET).remove([newAudioPath]);
+      const rollbackPaths = [newAudioPath, newCoverPath].filter(
+        (p): p is string => Boolean(p)
+      );
+      if (rollbackPaths.length > 0) {
+        await supabase.storage
+          .from(COMICS_BUCKET)
+          .remove(rollbackPaths)
+          .catch(() => undefined);
       }
       if (isMissingAudioColumnError(updateResult.error)) {
         throw new Error(
@@ -461,11 +719,18 @@ export const storageService: IStorageService = {
       );
     }
 
-    // Remove replaced or deleted MP3 file from Storage cleanly (best-effort)
-    if (oldAudioPath && (newAudioPath || input.removeAudio)) {
+    // Remove replaced or deleted files from Storage cleanly (best-effort)
+    const cleanupPaths: string[] = [];
+    if (oldAudioPath && (newAudioPath || input.removeAudio || targetMediaType === 'video')) {
+      cleanupPaths.push(oldAudioPath);
+    }
+    if (oldCoverPath && (newCoverPath || input.useYoutubeThumbnail)) {
+      cleanupPaths.push(oldCoverPath);
+    }
+    if (cleanupPaths.length > 0) {
       await supabase.storage
         .from(COMICS_BUCKET)
-        .remove([oldAudioPath])
+        .remove(cleanupPaths)
         .catch(() => undefined);
     }
 
@@ -478,8 +743,17 @@ export const storageService: IStorageService = {
       .from('stories')
       .update({ is_free: isFree })
       .eq('id', storyId)
-      .select(STORY_SELECT_WITH_AUDIO)
+      .select(STORY_SELECT_FULL)
       .single();
+
+    if (result.error && isMissingVideoColumnsError(result.error)) {
+      result = await supabase
+        .from('stories')
+        .update({ is_free: isFree })
+        .eq('id', storyId)
+        .select(STORY_SELECT_WITH_AUDIO)
+        .single();
+    }
 
     if (result.error && isMissingAudioColumnError(result.error)) {
       result = await supabase

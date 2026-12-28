@@ -17,6 +17,8 @@ export type AgeRangeFilter = 'Todas idades' | AgeRange;
 
 export type AccessType = 'gratis' | 'exclusivo';
 
+export type MediaType = 'pdf' | 'video';
+
 export type AppTab = 'estante' | 'categorias' | 'passe' | 'admin';
 
 export interface Story {
@@ -26,7 +28,9 @@ export interface Story {
   ageRange: AgeRange;
   isFree: boolean;
   accessType: AccessType;
+  mediaType?: MediaType;
   pdfUrl: string;
+  videoUrl?: string | null;
   coverUrl: string;
   audioUrl?: string | null;
   pageCount: number;
