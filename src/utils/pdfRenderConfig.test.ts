@@ -7,10 +7,14 @@ import {
   isAppleSafariEngine,
   isMobileOrIpadDevice,
   isRenderCancelledError,
+  isSwipeLocked,
+  isViewportZoomed,
   MAX_PDF_CANVAS_WIDTH,
   MAX_PDF_DPR,
   MAX_PDF_RENDER_SCALE,
   MOBILE_MAX_CANVAS_PIXELS,
+  shouldIgnoreSwipeTarget,
+  SWIPE_IGNORED_SELECTOR,
   withTimeout,
 } from './pdfRenderConfig';
 
@@ -195,15 +199,56 @@ test('computeSafePdfRenderDimensions preserves exact page aspect ratio across po
   }
 });
 
-test('detectHorizontalSwipe requires >= 55px horizontal travel and |dx| > |dy| * 1.5', () => {
-  assert.equal(detectHorizontalSwipe(-54, 0), null);
-  assert.equal(detectHorizontalSwipe(54, 0), null);
+test('detectHorizontalSwipe uses kid-friendly >= 40px and |dx| > |dy| * 1.2 rule', () => {
+  // Simple taps or short drags must NEVER trigger a page turn
   assert.equal(detectHorizontalSwipe(0, 0), null);
   assert.equal(detectHorizontalSwipe(-10, 2), null);
-  assert.equal(detectHorizontalSwipe(-55, 10), 'next');
-  assert.equal(detectHorizontalSwipe(55, -10), 'prev');
-  // Diagonal swipe where |dx| <= |dy| * 1.5 must be ignored
-  assert.equal(detectHorizontalSwipe(-60, 40), null);
-  assert.equal(detectHorizontalSwipe(60, -45), null);
-  assert.equal(detectHorizontalSwipe(-61, 40), 'next');
+  assert.equal(detectHorizontalSwipe(-39, 0), null);
+  assert.equal(detectHorizontalSwipe(39, 0), null);
+
+  // Comfortable horizontal & slightly angled child swipes must trigger reliably
+  assert.equal(detectHorizontalSwipe(-40, 0), 'next');
+  assert.equal(detectHorizontalSwipe(40, 0), 'prev');
+  assert.equal(detectHorizontalSwipe(-45, 30), 'next'); // 45 > 36
+  assert.equal(detectHorizontalSwipe(50, -35), 'prev'); // 50 > 42
+
+  // Steep diagonal or vertical scrolls where |dx| <= |dy| * 1.2 must be ignored
+  assert.equal(detectHorizontalSwipe(-48, 40), null); // 48 <= 48
+  assert.equal(detectHorizontalSwipe(50, -45), null); // 50 <= 54
+  assert.equal(detectHorizontalSwipe(-49, 40), 'next'); // 49 > 48
+});
+
+test('isSwipeLocked enforces 300ms dedup guard and isViewportZoomed ignores scale > 1.05', () => {
+  assert.equal(isSwipeLocked(0, 1000), false);
+  assert.equal(isSwipeLocked(1000, 1000), true);
+  assert.equal(isSwipeLocked(1000, 1299), true);
+  assert.equal(isSwipeLocked(1000, 1300), false);
+
+  assert.equal(isViewportZoomed(undefined), false);
+  assert.equal(isViewportZoomed(1), false);
+  assert.equal(isViewportZoomed(1.05), false);
+  assert.equal(isViewportZoomed(1.06), true);
+  assert.equal(isViewportZoomed(2.0), true);
+});
+
+test('shouldIgnoreSwipeTarget ignores buttons, inputs, audio, sliders, and [data-no-swipe]', () => {
+  let receivedSelector = '';
+  const matchingTarget = {
+    closest: (selector: string) => {
+      receivedSelector = selector;
+      return {};
+    },
+  };
+  const stageTarget = {
+    closest: () => null,
+  };
+
+  assert.equal(shouldIgnoreSwipeTarget(matchingTarget), true);
+  assert.equal(receivedSelector, SWIPE_IGNORED_SELECTOR);
+  assert.ok(SWIPE_IGNORED_SELECTOR.includes('button'));
+  assert.ok(SWIPE_IGNORED_SELECTOR.includes('input'));
+  assert.ok(SWIPE_IGNORED_SELECTOR.includes('audio'));
+  assert.ok(SWIPE_IGNORED_SELECTOR.includes('[data-no-swipe]'));
+  assert.equal(shouldIgnoreSwipeTarget(stageTarget), false);
+  assert.equal(shouldIgnoreSwipeTarget(null), false);
 });

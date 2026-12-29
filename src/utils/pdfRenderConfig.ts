@@ -10,8 +10,12 @@ export const MAX_PDF_CANVAS_WIDTH = 1200; // Ultra-sharp yet lightweight on S25 
 export const MAX_PDF_RENDER_SCALE = 1.8;
 export const MAX_PDF_DPR = 1.75;
 export const PDF_PAGE_JPEG_QUALITY = 0.85;
-export const MIN_SWIPE_DISTANCE_PX = 55;
-export const MIN_SWIPE_HORIZONTAL_RATIO = 1.5;
+export const MIN_SWIPE_DISTANCE_PX = 40;
+export const MIN_SWIPE_HORIZONTAL_RATIO = 1.2;
+export const SWIPE_DEBOUNCE_MS = 300;
+export const MAX_UNZOOMED_VIEWPORT_SCALE = 1.05;
+export const SWIPE_IGNORED_SELECTOR =
+  'button, input, audio, select, textarea, a, [role="slider"], [data-no-swipe]';
 
 export interface PdfDeviceInfo {
   viewportWidth: number;
@@ -38,20 +42,59 @@ export interface PdfRenderDimensions {
 }
 
 /**
- * Detects an intentional horizontal page-turn swipe:
- * Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.5
+ * Detects an intentional horizontal page-turn swipe (kid-friendly):
+ * Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.2
+ * Dragging left (dx < 0) => 'next'; dragging right (dx > 0) => 'prev'.
  */
 export function detectHorizontalSwipe(
   dx: number,
   dy: number,
-  minDistance: number = MIN_SWIPE_DISTANCE_PX
+  minDistance: number = MIN_SWIPE_DISTANCE_PX,
+  horizontalRatio: number = MIN_SWIPE_HORIZONTAL_RATIO
 ): 'next' | 'prev' | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return null;
+  }
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
-  if (absX < minDistance || absX <= absY * MIN_SWIPE_HORIZONTAL_RATIO) {
+  if (absX < minDistance || absX <= absY * horizontalRatio) {
     return null;
   }
   return dx < 0 ? 'next' : 'prev';
+}
+
+/**
+ * Prevents duplicate page turns (e.g., touch + pointer firing together) within ~300ms.
+ */
+export function isSwipeLocked(
+  lastSwipeAtMs: number,
+  nowMs: number,
+  lockMs: number = SWIPE_DEBOUNCE_MS
+): boolean {
+  if (!Number.isFinite(lastSwipeAtMs) || lastSwipeAtMs <= 0) return false;
+  return nowMs - lastSwipeAtMs < lockMs;
+}
+
+/**
+ * Returns true when the page/viewport is pinch-zoomed beyond 1.05x so horizontal drags pan instead of flipping pages.
+ */
+export function isViewportZoomed(
+  scale: number | null | undefined,
+  threshold: number = MAX_UNZOOMED_VIEWPORT_SCALE
+): boolean {
+  return typeof scale === 'number' && Number.isFinite(scale) && scale > threshold;
+}
+
+/**
+ * Returns true if the gesture started inside an interactive control or a [data-no-swipe] container.
+ */
+export function shouldIgnoreSwipeTarget(
+  target: { closest?: (selector: string) => unknown } | EventTarget | null
+): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { closest?: (selector: string) => unknown };
+  if (typeof el.closest !== 'function') return false;
+  return Boolean(el.closest(SWIPE_IGNORED_SELECTOR));
 }
 
 /**

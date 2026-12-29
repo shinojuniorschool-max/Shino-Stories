@@ -140,3 +140,12 @@ html.ios-pwa-standalone .top-safe-btn {
   margin: 0 auto;
   flex: 0 0 auto;
 }
+
+/* Reliable horizontal swipe stage in both Normal and Fullscreen modes across iOS, iPadOS & Android */
+.reader-swipe-stage {
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-x: contain;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}

@@ -51,7 +51,10 @@ import {
   detectHorizontalSwipe,
   getAdjacentPagesToPreload,
   isRenderCancelledError,
+  isSwipeLocked,
+  isViewportZoomed,
   PDF_PAGE_JPEG_QUALITY,
+  shouldIgnoreSwipeTarget,
 } from '../utils/pdfRenderConfig';
 
 interface StoryReaderProps {
@@ -122,11 +125,29 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   const speechRunIdRef = useRef(0);
   const pageTextCacheRef = useRef<Map<number, string>>(new Map());
 
-  // Touch swipe tracking
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(
-    null
-  );
+  // Touch + Pointer swipe tracking with ~300ms dedup lock (works reliably in Normal & Fullscreen)
+  const touchSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    multiTouch: boolean;
+  } | null>(null);
+  const pointerSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+  const lastSwipeAtRef = useRef<number>(0);
+  const lastTouchEventAtRef = useRef<number>(0);
   const hideControlsTimerRef = useRef<number | null>(null);
+
+  const resetSwipeTracking = useCallback(() => {
+    touchSwipeRef.current = null;
+    pointerSwipeRef.current = null;
+  }, []);
 
   const isSpeechSupported = (() => {
     try {
@@ -739,6 +760,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   }, [currentPage, goToPage]);
 
   const enterFullscreen = async () => {
+    resetSwipeTracking();
     setIsFullscreen(true);
     setShowFullscreenControls(false);
     try {
@@ -754,6 +776,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   };
 
   const exitFullscreen = async () => {
+    resetSwipeTracking();
     setIsFullscreen(false);
     setShowFullscreenControls(false);
     try {
@@ -769,6 +792,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
   useEffect(() => {
     const onFullscreenChange = () => {
       if (!document.fullscreenElement && isFullscreen) {
+        resetSwipeTracking();
         setIsFullscreen(false);
         setShowFullscreenControls(false);
       }
@@ -776,7 +800,12 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () =>
       document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, [isFullscreen]);
+  }, [isFullscreen, resetSwipeTracking]);
+
+  // Reset swipe start positions whenever entering/exiting fullscreen or changing story/page
+  useEffect(() => {
+    resetSwipeTracking();
+  }, [isFullscreen, story.id, currentPage, resetSwipeTracking]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -823,39 +852,19 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     };
   }, []);
 
-  // Touch swipe handlers (ONLY intentional single-finger horizontal swipe >= 55px & |dx| > |dy|*1.5)
-  const handleTouchStart = (e: React.TouchEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, a')) {
-      touchStartRef.current = null;
-      return;
-    }
-    if (e.touches.length !== 1) {
-      touchStartRef.current = null;
-      return;
-    }
-    const touch = e.touches[0];
-    if (!touch) return;
-    touchStartRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      time: Date.now(),
-    };
+  const getViewportScale = () => {
+    if (typeof window === 'undefined') return 1;
+    return window.visualViewport?.scale ?? 1;
   };
 
-  const handleTouchCancel = () => {
-    touchStartRef.current = null;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    const start = touchStartRef.current;
-    const touch = e.changedTouches[0];
-    touchStartRef.current = null;
-    if (!start || !touch) return;
-
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
+  const commitSwipeIfValid = (dx: number, dy: number) => {
+    if (isViewportZoomed(getViewportScale())) return;
     const swipe = detectHorizontalSwipe(dx, dy);
+    if (!swipe) return;
+
+    const now = Date.now();
+    if (isSwipeLocked(lastSwipeAtRef.current, now)) return;
+    lastSwipeAtRef.current = now;
 
     if (swipe === 'next') {
       goNext();
@@ -864,10 +873,134 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     }
   };
 
+  // Primary Touch swipe handlers (Android, iPhone, old & new iPad, tablets — Normal & Fullscreen)
+  const handleTouchStart = (e: React.TouchEvent) => {
+    lastTouchEventAtRef.current = Date.now();
+    pointerSwipeRef.current = null;
+
+    if (
+      shouldIgnoreSwipeTarget(e.target) ||
+      isViewportZoomed(getViewportScale())
+    ) {
+      touchSwipeRef.current = null;
+      return;
+    }
+
+    if (e.touches.length !== 1) {
+      touchSwipeRef.current = null;
+      return;
+    }
+
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchSwipeRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastX: touch.clientX,
+      lastY: touch.clientY,
+      multiTouch: false,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    lastTouchEventAtRef.current = Date.now();
+    const state = touchSwipeRef.current;
+    if (!state) return;
+
+    if (e.touches.length !== 1 || isViewportZoomed(getViewportScale())) {
+      state.multiTouch = true;
+      touchSwipeRef.current = null;
+      return;
+    }
+
+    const touch = e.touches[0];
+    if (!touch) return;
+    state.lastX = touch.clientX;
+    state.lastY = touch.clientY;
+  };
+
+  const handleTouchCancel = () => {
+    touchSwipeRef.current = null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    lastTouchEventAtRef.current = Date.now();
+    const start = touchSwipeRef.current;
+    touchSwipeRef.current = null;
+    if (!start || start.multiTouch) return;
+
+    const touch = e.changedTouches[0];
+    const endX = touch ? touch.clientX : start.lastX;
+    const endY = touch ? touch.clientY : start.lastY;
+    commitSwipeIfValid(endX - start.startX, endY - start.startY);
+  };
+
+  // Pointer fallback for stylus/touchscreen/hybrid tablets where Pointer Events fire without Touch Events
+  const handlePointerDown = (e: React.PointerEvent) => {
+    // Skip when native Touch Events are already handling this gesture
+    if (
+      e.pointerType === 'touch' &&
+      Date.now() - lastTouchEventAtRef.current < 500
+    ) {
+      pointerSwipeRef.current = null;
+      return;
+    }
+    if (!e.isPrimary || e.button !== 0) {
+      pointerSwipeRef.current = null;
+      return;
+    }
+    if (
+      shouldIgnoreSwipeTarget(e.target) ||
+      isViewportZoomed(getViewportScale())
+    ) {
+      pointerSwipeRef.current = null;
+      return;
+    }
+
+    pointerSwipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const state = pointerSwipeRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    if (isViewportZoomed(getViewportScale())) {
+      pointerSwipeRef.current = null;
+      return;
+    }
+    state.lastX = e.clientX;
+    state.lastY = e.clientY;
+  };
+
+  const handlePointerCancel = () => {
+    pointerSwipeRef.current = null;
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    const state = pointerSwipeRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    pointerSwipeRef.current = null;
+
+    if (
+      e.pointerType === 'touch' &&
+      Date.now() - lastTouchEventAtRef.current < 500
+    ) {
+      return;
+    }
+
+    commitSwipeIfValid(e.clientX - state.startX, e.clientY - state.startY);
+  };
+
   // Stage tap handler: NEVER turns pages on tap/click anywhere; in fullscreen only toggles bottom toolbar
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    if (target.closest('button, input, a')) return;
+    // Do not treat the synthetic click right after a horizontal swipe as a center tap
+    if (isSwipeLocked(lastSwipeAtRef.current, Date.now(), 350)) return;
+    if (shouldIgnoreSwipeTarget(e.target)) return;
     if (isFullscreen) {
       revealFullscreenControls();
     }
@@ -891,6 +1024,8 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
       aria-label={`Leitor da história ${story.title}`}
       data-testid="story-reader"
       data-fullscreen={isFullscreen ? 'true' : 'false'}
+      data-current-page={currentPage}
+      data-total-pages={totalPages}
       className="fixed inset-0 z-50 h-full w-full max-w-full overflow-hidden flex flex-col bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9] transition-colors"
     >
       {/* Native HTML5 <audio> element for MP3 narration (works reliably on iOS/iPadOS Safari & Android) */}
@@ -1041,15 +1176,20 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
         </div>
       )}
 
-      {/* Main Reading Stage (Intentional Horizontal Swipe >= 55px; NO tap-to-turn anywhere) */}
+      {/* Main Reading Stage (Reliable Horizontal Swipe >= 40px & |dx| > |dy|*1.2 in Normal & Fullscreen; NO tap-to-turn) */}
       <div
         ref={stageRef}
         onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
         onTouchCancel={handleTouchCancel}
         onTouchEnd={handleTouchEnd}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerCancel={handlePointerCancel}
+        onPointerUp={handlePointerUp}
         onClick={handleStageClick}
         data-testid="reader-stage"
-        className={`relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center ${
+        className={`reader-swipe-stage relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center ${
           isFullscreen ? 'pt-safe pb-safe px-2 sm:px-4' : 'p-2.5 sm:p-5'
         } select-none`}
       >
@@ -1058,6 +1198,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
           <button
             type="button"
             data-testid="fullscreen-exit-button"
+            data-no-swipe="true"
             onClick={(e) => {
               e.stopPropagation();
               exitFullscreen();
@@ -1142,7 +1283,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
           ) : (
             <div
               data-testid="reader-canvas-container"
-              className="relative w-full h-full min-h-0 flex items-center justify-center overflow-hidden"
+              className="relative w-full h-full min-h-0 flex items-center justify-center overflow-hidden select-none"
             >
               {currentPageImageUrl && (
                 <img
@@ -1152,7 +1293,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
                   draggable={false}
                   decoding="async"
                   onContextMenu={(e) => e.preventDefault()}
-                  className="pdf-page-canvas rounded-2xl shadow-2xl ring-1 ring-[#C4DCF2] dark:ring-white/10 bg-white"
+                  className="pdf-page-canvas pointer-events-none select-none rounded-2xl shadow-2xl ring-1 ring-[#C4DCF2] dark:ring-white/10 bg-white"
                 />
               )}
               {(renderingPage || !currentPageImageUrl) && (
@@ -1168,7 +1309,10 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
 
         {/* Floating Discreet Fullscreen Exit & Audio Control (appears on center tap) */}
         {isFullscreen && showFullscreenControls && (
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 px-3 py-2 rounded-2xl bg-[#071124]/92 border border-[rgba(148,163,184,0.22)] text-white shadow-2xl backdrop-blur-md max-w-[95vw]">
+          <div
+            data-no-swipe="true"
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 px-3 py-2 rounded-2xl bg-[#071124]/92 border border-[rgba(148,163,184,0.22)] text-white shadow-2xl backdrop-blur-md max-w-[95vw]"
+          >
             {hasMp3Audio && (
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -1300,6 +1444,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
               <div
                 aria-label="Player de narração em áudio MP3"
                 data-testid="reader-mp3-bar"
+                data-no-swipe="true"
                 className="flex items-center gap-2.5 rounded-2xl bg-[#E7F1F9] dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-2.5 py-1.5"
               >
                 <button
