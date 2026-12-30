@@ -106,18 +106,13 @@ export function resolveStoryMediaType(
 /**
  * Determines what should open when a child clicks an unlocked story,
  * checking ONLY `pdf_url`/`pdfUrl` and `video_url`/`videoUrl` directly (never `media_type`):
- * - 'choose' when BOTH PDF and video URLs are non-empty
- * - 'pdf' when ONLY PDF URL is non-empty
- * - 'video' when ONLY video URL is non-empty
+ * - 'pdf' whenever a non-empty PDF URL is present (even if a video URL is also present;
+ *   the student can open the video directly from inside the PDF reader)
+ * - 'video' when ONLY a video URL is present (no PDF URL)
  */
-export function resolveStoryOpenMode(
-  story: StoryMediaLike
-): 'pdf' | 'video' | 'choose' {
-  const hasPdf = hasPdfMedia(story);
-  const hasVideo = hasVideoMedia(story);
-  if (hasPdf && hasVideo) return 'choose';
-  if (hasPdf) return 'pdf';
-  if (hasVideo) return 'video';
+export function resolveStoryOpenMode(story: StoryMediaLike): 'pdf' | 'video' {
+  if (hasPdfMedia(story)) return 'pdf';
+  if (hasVideoMedia(story)) return 'video';
   return 'pdf';
 }
 

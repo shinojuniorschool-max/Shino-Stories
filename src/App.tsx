@@ -43,11 +43,7 @@ import {
   DEFAULT_FOREGROUND_REFRESH_COOLDOWN_MS,
   shouldTriggerForegroundRefresh,
 } from './utils/freshCatalog';
-import {
-  hasPdfMedia,
-  hasVideoMedia,
-  resolveStoryOpenMode,
-} from './utils/youtubeHelpers';
+import { resolveStoryOpenMode } from './utils/youtubeHelpers';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { BottomNav, type PublicTab } from './components/BottomNav';
@@ -57,7 +53,6 @@ import { PassView } from './components/PassView';
 import { AdminView } from './components/AdminView';
 import { LockedStoryModal } from './components/LockedStoryModal';
 import { AccountModal } from './components/AccountModal';
-import { StoryFormatModal } from './components/StoryFormatModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 const StoryReader = lazy(() =>
   import('./components/StoryReader').then((m) => ({ default: m.StoryReader }))
@@ -95,7 +90,6 @@ function ShinoStoryAppShell() {
     () => storageService.loadStudentSession()
   );
 
-  const [chooserStory, setChooserStory] = useState<Story | null>(null);
   const [activeViewer, setActiveViewer] = useState<{
     story: Story;
     mode: 'pdf' | 'video';
@@ -274,13 +268,7 @@ function ShinoStoryAppShell() {
 
   const openStoryByFormat = useCallback((story: Story) => {
     const openMode = resolveStoryOpenMode(story);
-    if (openMode === 'choose') {
-      setActiveViewer(null);
-      setChooserStory(story);
-    } else {
-      setChooserStory(null);
-      setActiveViewer({ story, mode: openMode });
-    }
+    setActiveViewer({ story, mode: openMode });
   }, []);
 
   const handleOpenStory = (story: Story) => {
@@ -325,16 +313,9 @@ function ShinoStoryAppShell() {
   const handleUpdateStory = async (story: Story, input: UpdateStoryInput) => {
     const updated = await storageService.updateStory(story, input);
     setStories((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setChooserStory((prev) => (prev && prev.id === updated.id ? updated : prev));
     setActiveViewer((prev) => {
       if (!prev || prev.story.id !== updated.id) return prev;
-      if (prev.mode === 'video' && !hasVideoMedia(updated) && hasPdfMedia(updated)) {
-        return { story: updated, mode: 'pdf' };
-      }
-      if (prev.mode === 'pdf' && !hasPdfMedia(updated) && hasVideoMedia(updated)) {
-        return { story: updated, mode: 'video' };
-      }
-      return { ...prev, story: updated };
+      return { story: updated, mode: resolveStoryOpenMode(updated) };
     });
   };
 
@@ -682,32 +663,12 @@ function ShinoStoryAppShell() {
         }}
       />
 
-      {/* Format Chooser Modal when a story has BOTH PDF and YouTube Video */}
-      <StoryFormatModal
-        story={chooserStory}
-        onClose={() => setChooserStory(null)}
-        onChoosePdf={(selectedStory) => {
-          setChooserStory(null);
-          setActiveViewer({ story: selectedStory, mode: 'pdf' });
-        }}
-        onChooseVideo={(selectedStory) => {
-          setChooserStory(null);
-          setActiveViewer({ story: selectedStory, mode: 'video' });
-        }}
-      />
-
-      {/* Fullscreen Video Player (YouTube Unlisted) or PDF Storybook Reader with 1-tap cross-switching */}
+      {/* Fullscreen Video Player (video-only stories) or PDF Storybook Reader (with embedded video overlay when video_url also exists) */}
       {activeViewer &&
         (activeViewer.mode === 'video' ? (
           <VideoPlayerModal
             story={activeViewer.story}
             onClose={() => setActiveViewer(null)}
-            onSwitchToPdf={
-              hasPdfMedia(activeViewer.story)
-                ? () =>
-                    setActiveViewer({ story: activeViewer.story, mode: 'pdf' })
-                : undefined
-            }
           />
         ) : (
           <Suspense
@@ -723,15 +684,6 @@ function ShinoStoryAppShell() {
             <StoryReader
               story={activeViewer.story}
               onClose={() => setActiveViewer(null)}
-              onSwitchToVideo={
-                hasVideoMedia(activeViewer.story)
-                  ? () =>
-                      setActiveViewer({
-                        story: activeViewer.story,
-                        mode: 'video',
-                      })
-                  : undefined
-              }
             />
           </Suspense>
         ))}

@@ -149,11 +149,11 @@ test('dual-media helpers decide strictly from pdfUrl/pdf_url and videoUrl/video_
   assert.equal(hasVideoMedia(bothMediaEvenWithVideoMediaType), true);
   assert.equal(hasBothMedia(bothMediaEvenWithVideoMediaType), true);
   assert.equal(isVideoOnlyStory(bothMediaEvenWithVideoMediaType), false);
-  assert.equal(resolveStoryOpenMode(bothMediaEvenWithVideoMediaType), 'choose');
+  assert.equal(resolveStoryOpenMode(bothMediaEvenWithVideoMediaType), 'pdf');
 
   assert.equal(hasPdfMedia(snakeCaseBoth), true);
   assert.equal(hasVideoMedia(snakeCaseBoth), true);
-  assert.equal(resolveStoryOpenMode(snakeCaseBoth), 'choose');
+  assert.equal(resolveStoryOpenMode(snakeCaseBoth), 'pdf');
 
   assert.equal(resolveStoryMediaType(true, false), 'pdf');
   assert.equal(resolveStoryMediaType(true, true), 'pdf');

@@ -1,25 +1,25 @@
 import React, { useEffect } from 'react';
-import { AlertCircle, BookOpen, Film, X } from 'lucide-react';
+import { AlertCircle, Film, X } from 'lucide-react';
 import type { Story } from '../types/story';
-import { buildYouTubeEmbedUrl, hasPdfMedia } from '../utils/youtubeHelpers';
+import { buildYouTubeEmbedUrl } from '../utils/youtubeHelpers';
 
 interface VideoPlayerModalProps {
   story: Story;
   onClose: () => void;
-  onSwitchToPdf?: () => void;
+  returnToReader?: boolean;
 }
 
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   story,
   onClose,
-  onSwitchToPdf,
+  returnToReader = false,
 }) => {
   const embedUrl = buildYouTubeEmbedUrl(story.videoUrl);
-  const hasPdf = hasPdfMedia(story);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         onClose();
       }
     };
@@ -33,7 +33,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       aria-modal="true"
       aria-label={`Player de vídeo: ${story.title}`}
       data-testid="video-player-modal"
-      className="fixed inset-0 z-50 h-full w-full max-w-full overflow-hidden flex flex-col bg-[#040B1A] text-white"
+      className="fixed inset-0 z-[60] h-full w-full max-w-full overflow-hidden flex flex-col bg-[#040B1A] text-white"
     >
       {/* Top Bar respecting iOS/iPadOS env(safe-area-inset-top) with large Exit button */}
       <header
@@ -55,32 +55,20 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {hasPdf && onSwitchToPdf && (
-              <button
-                type="button"
-                onClick={onSwitchToPdf}
-                data-testid="video-switch-to-pdf"
-                aria-label="Ler o gibi em PDF"
-                title="Ler o gibi em PDF"
-                className="min-h-[42px] px-3 sm:px-4 py-2 rounded-full bg-[#112240] hover:bg-[#1B345E] active:scale-95 text-white border border-white/20 font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap shrink-0"
-              >
-                <BookOpen className="w-4 h-4 shrink-0 text-[#FBD705]" />
-                <span>Ler Gibi</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              data-testid="video-player-exit"
-              aria-label="Sair do player de vídeo"
-              className="min-h-[44px] px-4 sm:px-5 py-2 rounded-full bg-[#FBD705] hover:bg-[#ffe135] active:scale-95 text-[#08142B] font-display font-bold text-sm inline-flex items-center gap-1.5 shadow-lg transition-all shrink-0"
-            >
-              <X className="w-4 h-4 shrink-0" />
-              <span>Sair</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="video-player-exit"
+            aria-label={
+              returnToReader
+                ? 'Sair do vídeo e voltar para o gibi'
+                : 'Sair do player de vídeo'
+            }
+            className="min-h-[44px] px-4 sm:px-5 py-2 rounded-full bg-[#FBD705] hover:bg-[#ffe135] active:scale-95 text-[#08142B] font-display font-bold text-sm inline-flex items-center gap-1.5 shadow-lg transition-all shrink-0"
+          >
+            <X className="w-4 h-4 shrink-0" />
+            <span>Sair</span>
+          </button>
         </div>
       </header>
 
@@ -118,7 +106,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
               onClick={onClose}
               className="min-h-[42px] px-5 rounded-xl bg-[#FBD705] text-[#08142B] font-display font-bold text-sm"
             >
-              Voltar para a Estante
+              {returnToReader ? 'Voltar para o Gibi' : 'Voltar para a Estante'}
             </button>
           </div>
         )}

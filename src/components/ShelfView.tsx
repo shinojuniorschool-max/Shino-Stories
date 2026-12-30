@@ -183,13 +183,6 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                         ? 'Assistir Agora Grátis'
                         : 'Assistir Vídeo'}
                     </>
-                  ) : hasBothMedia(featuredStory) ? (
-                    <>
-                      <BookOpen className="w-5 h-5" />
-                      {featuredStory.accessType === 'gratis'
-                        ? 'Ler ou Assistir Grátis'
-                        : 'Ler ou Assistir'}
-                    </>
                   ) : (
                     <>
                       <BookOpen className="w-5 h-5" />

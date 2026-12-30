@@ -57,11 +57,11 @@ import {
   shouldIgnoreSwipeTarget,
 } from '../utils/pdfRenderConfig';
 import { hasVideoMedia } from '../utils/youtubeHelpers';
+import { VideoPlayerModal } from './VideoPlayerModal';
 
 interface StoryReaderProps {
   story: Story;
   onClose: () => void;
-  onSwitchToVideo?: () => void;
 }
 
 type SpeechStatus = 'idle' | 'extracting' | 'playing' | 'paused';
@@ -72,7 +72,6 @@ const ILLUSTRATED_PAGE_NOTICE =
 export const StoryReader: React.FC<StoryReaderProps> = ({
   story,
   onClose,
-  onSwitchToVideo,
 }) => {
   const { isDark, toggleTheme } = useTheme();
   const [currentPage, setCurrentPage] = useState(1);
@@ -80,6 +79,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
   const [turnDirection, setTurnDirection] = useState<'next' | 'prev'>('next');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFullscreenControls, setShowFullscreenControls] = useState(false);
+  const [isVideoOpen, setIsVideoOpen] = useState(false);
 
   // PDF state & instant cached page image state
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
@@ -104,7 +104,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
 
   // Optional MP3 Narration (<audio> HTML5 native for Safari/iPad & Android)
   const hasMp3Audio = isValidAudioUrl(story.audioUrl);
-  const canSwitchToVideo = Boolean(onSwitchToVideo && hasVideoMedia(story));
+  const canSwitchToVideo = hasVideoMedia(story);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [mp3Status, setMp3Status] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const [mp3CurrentTime, setMp3CurrentTime] = useState(0);
@@ -247,6 +247,20 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
     }
   }, []);
 
+  const pauseMp3Audio = useCallback(() => {
+    try {
+      const audio = audioRef.current;
+      if (audio && (!audio.paused || mp3Status === 'playing' || mp3Status === 'loading')) {
+        audio.pause();
+        setMp3Status((prev) =>
+          prev === 'playing' || prev === 'loading' ? 'paused' : prev
+        );
+      }
+    } catch {
+      // Ignore audio pause errors on older WebViews
+    }
+  }, [mp3Status]);
+
   const handleToggleMp3PlayPause = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !hasMp3Audio) return;
@@ -292,10 +306,11 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
     }
   }, []);
 
-  // Reset MP3 state whenever switching stories
+  // Reset MP3 state and video overlay whenever switching stories
   useEffect(() => {
     stopMp3Audio(true);
     setMp3Duration(0);
+    setIsVideoOpen(false);
   }, [story.id, story.audioUrl, stopMp3Audio]);
 
   // Always stop narration (both Web Speech & MP3) when closing/unmounting the reader
@@ -490,14 +505,14 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
   }, [onClose, stopSpeech, stopMp3Audio]);
 
   const handleSwitchToVideo = useCallback(() => {
-    if (!onSwitchToVideo) return;
+    if (!canSwitchToVideo) return;
     stopSpeech(true);
-    stopMp3Audio(true);
+    pauseMp3Audio();
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => undefined);
     }
-    onSwitchToVideo();
-  }, [onSwitchToVideo, stopSpeech, stopMp3Audio]);
+    setIsVideoOpen(true);
+  }, [canSwitchToVideo, pauseMp3Audio, stopSpeech]);
 
   const cancelAllRenderTasks = useCallback(() => {
     if (preloadTimerRef.current !== null) {
@@ -824,8 +839,9 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
     resetSwipeTracking();
   }, [isFullscreen, story.id, currentPage, resetSwipeTracking]);
 
-  // Keyboard navigation
+  // Keyboard navigation (disabled while embedded VideoPlayerModal is open)
   useEffect(() => {
+    if (isVideoOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault();
@@ -843,7 +859,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goNext, goPrev, isFullscreen, handleCloseReader]);
+  }, [goNext, goPrev, isFullscreen, isVideoOpen, handleCloseReader]);
 
   // Auto-hide fullscreen floating exit button after 4.5 seconds
   const revealFullscreenControls = () => {
@@ -1115,19 +1131,6 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {canSwitchToVideo && (
-                <button
-                  type="button"
-                  onClick={handleSwitchToVideo}
-                  data-testid="reader-switch-to-video"
-                  aria-label="Assistir ao vídeo desta história"
-                  title="Assistir ao vídeo no YouTube"
-                  className="min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white font-display font-bold text-xs shadow-xs transition-all whitespace-nowrap shrink-0"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                  <span>Vídeo</span>
-                </button>
-              )}
 
               <button
                 type="button"
@@ -1600,6 +1603,21 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                     <Square className="w-3.5 h-3.5 fill-current" />
                   </button>
                 )}
+
+                {canSwitchToVideo && (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToVideo}
+                    data-testid="reader-switch-to-video"
+                    aria-label="Assistir ao vídeo desta história"
+                    title="Assistir ao vídeo no YouTube"
+                    className="min-h-[38px] px-3 sm:px-3.5 rounded-xl bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-xs transition-all whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                    <span className="sm:hidden">Vídeo</span>
+                    <span className="hidden sm:inline">Assistir Vídeo</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -1608,6 +1626,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
               isSpeechSupported ? (
                 <div
                   aria-label="Controles de leitura em voz alta"
+                  data-no-swipe="true"
                   className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E7F1F9] dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-2.5 py-1.5"
                 >
                   <div className="flex items-center gap-1.5">
@@ -1694,17 +1713,64 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                       <Globe className="w-3.5 h-3.5 text-[#005EB2] dark:text-[#94A3B8] shrink-0" />
                       <span>{speechLang === 'pt-BR' ? 'PT' : 'EN'}</span>
                     </button>
+
+                    {canSwitchToVideo && (
+                      <button
+                        type="button"
+                        onClick={handleSwitchToVideo}
+                        data-testid="reader-switch-to-video"
+                        aria-label="Assistir ao vídeo desta história"
+                        title="Assistir ao vídeo no YouTube"
+                        className="min-h-[38px] px-3 sm:px-3.5 rounded-xl bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-xs transition-all whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                        <span className="sm:hidden">Vídeo</span>
+                        <span className="hidden sm:inline">Assistir Vídeo</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
                 <div
                   data-testid="reader-narration-soon"
-                  className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#E7F1F9]/75 dark:bg-[#112240]/75 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.14)] px-3 py-1.5 text-xs font-semibold text-[#022359]/65 dark:text-[#94A3B8]"
+                  data-no-swipe="true"
+                  className="flex items-center justify-between gap-2 rounded-2xl bg-[#E7F1F9]/75 dark:bg-[#112240]/75 border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.14)] px-3 py-1.5 text-xs font-semibold text-[#022359]/65 dark:text-[#94A3B8]"
                 >
-                  <Volume2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                  <span>Narração em breve</span>
+                  <div className="flex items-center gap-1.5">
+                    <Volume2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    <span>Narração em breve</span>
+                  </div>
+                  {canSwitchToVideo && (
+                    <button
+                      type="button"
+                      onClick={handleSwitchToVideo}
+                      data-testid="reader-switch-to-video"
+                      aria-label="Assistir ao vídeo desta história"
+                      title="Assistir ao vídeo no YouTube"
+                      className="min-h-[36px] px-3 rounded-xl bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-xs transition-all whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span>Assistir Vídeo</span>
+                    </button>
+                  )}
                 </div>
               )
+            )}
+
+            {/* Quick Video CTA while PDF is loading or failed to load */}
+            {(loadingPdf || pdfError) && canSwitchToVideo && (
+              <div className="flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={handleSwitchToVideo}
+                  data-testid="reader-switch-to-video"
+                  aria-label="Assistir ao vídeo desta história"
+                  className="min-h-[40px] px-4 rounded-xl bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-xs transition-all whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span>Assistir Vídeo</span>
+                </button>
+              </div>
             )}
 
             {/* Progress Dots */}
@@ -1780,6 +1846,15 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
             </p>
           </div>
         </footer>
+      )}
+
+      {/* Embedded Fullscreen Video Player Overlay (preserves exact PDF page & paused audio when closing) */}
+      {isVideoOpen && canSwitchToVideo && (
+        <VideoPlayerModal
+          story={story}
+          returnToReader
+          onClose={() => setIsVideoOpen(false)}
+        />
       )}
     </div>
   );
