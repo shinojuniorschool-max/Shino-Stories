@@ -57,6 +57,7 @@ import {
   shouldIgnoreSwipeTarget,
 } from '../utils/pdfRenderConfig';
 import { hasVideoMedia } from '../utils/youtubeHelpers';
+import { lockBodyScroll } from '../utils/bodyScrollLock';
 import { VideoPlayerModal } from './VideoPlayerModal';
 
 interface StoryReaderProps {
@@ -508,9 +509,6 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
     if (!canSwitchToVideo) return;
     stopSpeech(true);
     pauseMp3Audio();
-    if (document.fullscreenElement && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => undefined);
-    }
     setIsVideoOpen(true);
   }, [canSwitchToVideo, pauseMp3Audio, stopSpeech]);
 
@@ -791,48 +789,22 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
     goToPage(currentPage - 1);
   }, [currentPage, goToPage]);
 
-  const enterFullscreen = async () => {
+  // Pure-CSS fullscreen overlay (never invokes browser requestFullscreen / exitFullscreen,
+  // avoiding Android's native grey "To exit full screen..." system toast on all devices)
+  const enterFullscreen = () => {
     resetSwipeTracking();
     setIsFullscreen(true);
     setShowFullscreenControls(false);
-    try {
-      if (
-        document.documentElement.requestFullscreen &&
-        !document.fullscreenElement
-      ) {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch {
-      // CSS fullscreen fallback works seamlessly inside iframes & iOS Safari
-    }
   };
 
-  const exitFullscreen = async () => {
+  const exitFullscreen = () => {
     resetSwipeTracking();
     setIsFullscreen(false);
     setShowFullscreenControls(false);
-    try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen exit errors
-    }
   };
 
-  // Sync browser Escape fullscreen exit
-  useEffect(() => {
-    const onFullscreenChange = () => {
-      if (!document.fullscreenElement && isFullscreen) {
-        resetSwipeTracking();
-        setIsFullscreen(false);
-        setShowFullscreenControls(false);
-      }
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () =>
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, [isFullscreen, resetSwipeTracking]);
+  // Lock body scroll behind the reader overlay (both normal and fullscreen) and restore on exit
+  useEffect(() => lockBodyScroll(), []);
 
   // Reset swipe start positions whenever entering/exiting fullscreen or changing story/page
   useEffect(() => {
@@ -1059,7 +1031,11 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
       data-fullscreen={isFullscreen ? 'true' : 'false'}
       data-current-page={currentPage}
       data-total-pages={totalPages}
-      className="fixed inset-0 z-50 h-full w-full max-w-full overflow-hidden flex flex-col bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9] transition-colors"
+      className={`fixed inset-0 z-50 h-screen-safe h-[100dvh] w-screen max-w-full overflow-hidden flex flex-col transition-colors ${
+        isFullscreen
+          ? 'bg-[#08142B] text-[#F1F5F9]'
+          : 'bg-[#E7F1F9] dark:bg-[#08142B] text-[#022359] dark:text-[#F1F5F9]'
+      }`}
     >
       {/* Native HTML5 <audio> element for MP3 narration (works reliably on iOS/iPadOS Safari & Android) */}
       {hasMp3Audio && (

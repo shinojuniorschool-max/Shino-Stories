@@ -33,9 +33,13 @@
   }
 }
 
-/* Viewport height helper with 100vh fallback strictly before 100dvh for Safari 13–15 & Android Chrome 80+ */
+/* Viewport height helpers with 100vh fallback strictly before 100dvh for Safari 13–15 & Android Chrome 80+ */
 .min-h-screen-safe {
   min-height: 100vh;
+}
+
+.h-screen-safe {
+  height: 100vh;
 }
 
 @supports (min-height: 100dvh) {
@@ -44,6 +48,10 @@
   #root,
   .min-h-screen-safe {
     min-height: 100dvh;
+  }
+
+  .h-screen-safe {
+    height: 100dvh;
   }
 }
 

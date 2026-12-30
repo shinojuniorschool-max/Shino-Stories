@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { AlertCircle, Film, X } from 'lucide-react';
 import type { Story } from '../types/story';
 import { buildYouTubeEmbedUrl } from '../utils/youtubeHelpers';
+import { lockBodyScroll } from '../utils/bodyScrollLock';
 
 interface VideoPlayerModalProps {
   story: Story;
@@ -15,6 +16,9 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   returnToReader = false,
 }) => {
   const embedUrl = buildYouTubeEmbedUrl(story.videoUrl);
+
+  // Lock background body scrolling while the pure-CSS fullscreen video overlay is open
+  useEffect(() => lockBodyScroll(), []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -33,7 +37,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       aria-modal="true"
       aria-label={`Player de vídeo: ${story.title}`}
       data-testid="video-player-modal"
-      className="fixed inset-0 z-[60] h-full w-full max-w-full overflow-hidden flex flex-col bg-[#040B1A] text-white"
+      className="fixed inset-0 z-[60] h-screen-safe h-[100dvh] w-screen max-w-full overflow-hidden flex flex-col bg-[#08142B] text-white"
     >
       {/* Top Bar respecting iOS/iPadOS env(safe-area-inset-top) with large Exit button */}
       <header
@@ -72,7 +76,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         </div>
       </header>
 
-      {/* Responsive 16:9 YouTube Privacy-Enhanced Player Stage */}
+      {/* Responsive 16:9 YouTube Privacy-Enhanced Player Stage (pure CSS overlay, no native Fullscreen API) */}
       <div className="flex-1 min-h-0 w-full flex items-center justify-center p-3 sm:p-6 pb-safe overflow-y-auto">
         {embedUrl ? (
           <div className="w-full max-w-5xl mx-auto">
@@ -81,8 +85,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
                 src={embedUrl}
                 title={story.title}
                 data-testid="youtube-video-iframe"
-                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                allowFullScreen
+                allow="autoplay; encrypted-media; picture-in-picture"
                 referrerPolicy="strict-origin-when-cross-origin"
                 className="absolute inset-0 w-full h-full border-0"
               />
