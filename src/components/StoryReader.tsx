@@ -1203,45 +1203,23 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
           isFullscreen ? 'pt-safe pb-safe px-2 sm:px-4' : 'p-2.5 sm:p-5'
         } select-none`}
       >
-        {/* Always-visible top-right controls in Fullscreen: optional "▶ Vídeo" next to "✕ Sair" (respecting iOS safe-area) */}
+        {/* Always-visible top-right Exit button in Fullscreen (respecting iOS safe-area) */}
         {isFullscreen && (
-          <div
+          <button
+            type="button"
+            data-testid="fullscreen-exit-button"
             data-no-swipe="true"
-            className="fixed top-safe-btn right-3 sm:right-4 z-40 flex items-center gap-2"
+            onClick={(e) => {
+              e.stopPropagation();
+              exitFullscreen();
+            }}
+            aria-label="Sair da tela cheia"
+            title="Sair da tela cheia"
+            className="fixed top-safe-btn right-3 sm:right-4 z-40 min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all whitespace-nowrap"
           >
-            {canSwitchToVideo && (
-              <button
-                type="button"
-                data-testid="fullscreen-top-switch-to-video"
-                data-no-swipe="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSwitchToVideo();
-                }}
-                aria-label="Assistir ao vídeo desta história"
-                title="Assistir ao vídeo no YouTube"
-                className="min-h-[42px] px-3.5 py-2 rounded-full bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all whitespace-nowrap"
-              >
-                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                <span>Vídeo</span>
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="fullscreen-exit-button"
-              data-no-swipe="true"
-              onClick={(e) => {
-                e.stopPropagation();
-                exitFullscreen();
-              }}
-              aria-label="Sair da tela cheia"
-              title="Sair da tela cheia"
-              className="min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all whitespace-nowrap"
-            >
-              <X className="w-4 h-4 shrink-0 text-[#FBD705]" />
-              <span>Sair</span>
-            </button>
-          </div>
+            <X className="w-4 h-4 shrink-0 text-[#FBD705]" />
+            <span>Sair</span>
+          </button>
         )}
         {/* Subtle Desktop Side Arrows when not in Fullscreen */}
         {!isFullscreen && currentPage > 1 && (
@@ -1451,21 +1429,6 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                   <Moon className="w-4 h-4" />
                 )}
               </button>
-              {canSwitchToVideo && (
-                <button
-                  type="button"
-                  data-testid="fullscreen-switch-to-video"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleSwitchToVideo();
-                  }}
-                  aria-label="Assistir ao vídeo desta história"
-                  className="min-h-[40px] px-3 rounded-xl flex items-center justify-center gap-1.5 bg-[#FC2E5E] hover:bg-[#e11d48] text-white font-display font-bold text-xs whitespace-nowrap transition-colors"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                  <span>Vídeo</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={(e) => {
