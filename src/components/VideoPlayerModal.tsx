@@ -1,16 +1,18 @@
 import React, { useEffect } from 'react';
-import { AlertCircle, Film, X } from 'lucide-react';
+import { AlertCircle, BookOpen, Film, X } from 'lucide-react';
 import type { Story } from '../types/story';
 import { buildYouTubeEmbedUrl } from '../utils/youtubeHelpers';
 
 interface VideoPlayerModalProps {
   story: Story;
   onClose: () => void;
+  onSwitchToPdf?: () => void;
 }
 
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   story,
   onClose,
+  onSwitchToPdf,
 }) => {
   const embedUrl = buildYouTubeEmbedUrl(story.videoUrl);
 
@@ -37,7 +39,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         data-testid="video-player-header"
         className="shrink-0 pt-safe bg-[#071124]/95 border-b border-white/10 w-full max-w-full box-border"
       >
-        <div className="w-full max-w-6xl mx-auto min-h-[60px] px-3 sm:px-6 py-2 flex items-center justify-between gap-3">
+        <div className="w-full max-w-6xl mx-auto min-h-[60px] px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="w-9 h-9 rounded-xl bg-[#FC2E5E]/20 border border-[#FC2E5E]/40 text-[#FBD705] flex items-center justify-center shrink-0">
               <Film className="w-4 h-4" />
@@ -52,16 +54,32 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            data-testid="video-player-exit"
-            aria-label="Sair do player de vídeo"
-            className="min-h-[44px] px-4 sm:px-5 py-2 rounded-full bg-[#FBD705] hover:bg-[#ffe135] active:scale-95 text-[#08142B] font-display font-bold text-sm inline-flex items-center gap-1.5 shadow-lg transition-all shrink-0"
-          >
-            <X className="w-4 h-4 shrink-0" />
-            <span>Sair</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onSwitchToPdf && (
+              <button
+                type="button"
+                onClick={onSwitchToPdf}
+                data-testid="video-switch-to-pdf"
+                aria-label="Alternar para ler o gibi em PDF"
+                title="Ler o gibi em PDF"
+                className="min-h-[42px] px-3 sm:px-4 py-2 rounded-full bg-[#112240] hover:bg-[#1B345E] active:scale-95 text-white border border-white/20 font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-4 h-4 shrink-0 text-[#FBD705]" />
+                <span>Ler Gibi</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              data-testid="video-player-exit"
+              aria-label="Sair do player de vídeo"
+              className="min-h-[44px] px-4 sm:px-5 py-2 rounded-full bg-[#FBD705] hover:bg-[#ffe135] active:scale-95 text-[#08142B] font-display font-bold text-sm inline-flex items-center gap-1.5 shadow-lg transition-all shrink-0"
+            >
+              <X className="w-4 h-4 shrink-0" />
+              <span>Sair</span>
+            </button>
+          </div>
         </div>
       </header>
 

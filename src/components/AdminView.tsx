@@ -35,7 +35,6 @@ import type {
   AgeRangeFilter,
   CategoryFilter,
   CategoryItem,
-  MediaType,
   PassSettings,
   Story,
   StoryCategory,
@@ -67,9 +66,11 @@ import { validateMp3File } from '../utils/audioHelpers';
 import {
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
-  isVideoStory,
+  hasBothMedia,
+  hasPdfMedia,
+  hasVideoMedia,
+  isVideoOnlyStory,
   isYouTubeThumbnailUrl,
-  normalizeMediaType,
   validateCoverImageFile,
 } from '../utils/youtubeHelpers';
 import {
@@ -178,8 +179,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [pinError, setPinError] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<AdminSubTab>('upload');
 
-  // Upload Story Form State (PDF Comic or YouTube Unlisted Video)
-  const [uploadMediaType, setUploadMediaType] = useState<MediaType>('pdf');
+  // Upload Story Form State (PDF + optional MP3 + optional YouTube Video — any combination)
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<StoryCategory>(
     () => categories[0]?.name ?? ''
@@ -209,16 +209,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const audioFileInputRef = useRef<HTMLInputElement | null>(null);
   const videoCoverInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Edit Existing Story State (PDF + optional MP3 narration OR YouTube Video + optional cover)
+  // Edit Existing Story State (preserves existing PDF, MP3, and YouTube Video independently)
   const [editingStoryId, setEditingStoryId] = useState<string | null>(null);
-  const [editMediaType, setEditMediaType] = useState<MediaType>('pdf');
   const [editTitle, setEditTitle] = useState('');
   const [editCategory, setEditCategory] = useState<StoryCategory>('');
   const [editAgeRange, setEditAgeRange] = useState<AgeRange>('5-7 anos');
   const [editAccessType, setEditAccessType] = useState<AccessType>('exclusivo');
+  const [editPdfFile, setEditPdfFile] = useState<File | null>(null);
   const [editAudioFile, setEditAudioFile] = useState<File | null>(null);
   const [editRemoveAudio, setEditRemoveAudio] = useState(false);
   const [editVideoUrl, setEditVideoUrl] = useState('');
+  const [editRemoveVideo, setEditRemoveVideo] = useState(false);
   const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
   const [editUseYoutubeThumb, setEditUseYoutubeThumb] = useState(false);
   const [savingStoryEdit, setSavingStoryEdit] = useState(false);
@@ -227,6 +228,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const editPdfInputRef = useRef<HTMLInputElement | null>(null);
   const editAudioInputRef = useRef<HTMLInputElement | null>(null);
   const editCoverInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -489,6 +491,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleClearSelectedPdf = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleAudioFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
     setUploadFeedback(null);
@@ -569,108 +578,108 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
 
-    if (uploadMediaType === 'video') {
-      const extractedVideoId = extractYouTubeVideoId(videoUrlInput);
-      if (!extractedVideoId) {
-        setUploadFeedback({
-          type: 'error',
-          message:
-            'Link do YouTube inválido. Cole um link completo (youtube.com/watch?v=..., youtu.be/..., /shorts/... ou /embed/...).',
-        });
-        return;
-      }
-      if (!onUploadVideoStory) {
-        setUploadFeedback({
-          type: 'error',
-          message: 'Serviço de publicação de vídeo indisponível no momento.',
-        });
-        return;
-      }
+    const trimmedVideoUrl = videoUrlInput.trim();
+    const extractedVideoId = trimmedVideoUrl
+      ? extractYouTubeVideoId(trimmedVideoUrl)
+      : null;
 
-      setUploading(true);
-      try {
-        const hadCustomCover = Boolean(selectedVideoCoverFile);
-        const savedTitle = title.trim();
-        await onUploadVideoStory({
-          title: savedTitle,
-          category,
-          ageRange,
-          isFree: accessType === 'gratis',
-          videoUrl: videoUrlInput.trim(),
-          coverFile: selectedVideoCoverFile,
-        });
-
-        setTitle('');
-        setVideoUrlInput('');
-        setSelectedVideoCoverFile(null);
-        if (videoCoverInputRef.current) {
-          videoCoverInputRef.current.value = '';
-        }
-        setUploadFeedback({
-          type: 'success',
-          message: `Vídeo "${savedTitle}" (ID ${extractedVideoId}) publicado na estante com ${
-            hadCustomCover
-              ? 'capa personalizada'
-              : 'miniatura automática do YouTube'
-          }!`,
-        });
-      } catch (err) {
-        setUploadFeedback({
-          type: 'error',
-          message:
-            err instanceof Error
-              ? err.message
-              : 'Não foi possível salvar o vídeo do YouTube no Supabase.',
-        });
-      } finally {
-        setUploading(false);
-      }
+    if (trimmedVideoUrl && !extractedVideoId) {
+      setUploadFeedback({
+        type: 'error',
+        message:
+          'Link do YouTube inválido. Cole um link completo (youtube.com/watch?v=..., youtu.be/..., /shorts/... ou /embed/...).',
+      });
       return;
     }
 
-    if (!selectedFile) {
+    if (!selectedFile && !extractedVideoId) {
       setUploadFeedback({
         type: 'error',
-        message: 'Selecione um arquivo PDF do gibi para subir.',
+        message:
+          'Envie um arquivo PDF do gibi ou informe um link do YouTube (ou ambos) para publicar.',
       });
       return;
     }
 
     setUploading(true);
     try {
-      const arrayBuffer = await selectedFile.arrayBuffer();
-      const { pageCount, coverBlob } =
-        await extractPdfMetadataAndCover(arrayBuffer);
-
-      const hadAudio = Boolean(selectedAudioFile);
-
-      await onUploadPdfStory({
-        title: title.trim(),
-        category,
-        ageRange,
-        isFree: accessType === 'gratis',
-        pageCount,
-        pdfFile: selectedFile,
-        coverBlob,
-        audioFile: selectedAudioFile,
-      });
-
       const savedTitle = title.trim();
+      const hasPdf = Boolean(selectedFile);
+      const hasAudio = Boolean(selectedAudioFile);
+      const hasVideo = Boolean(extractedVideoId);
+      const hadCustomCover = Boolean(selectedVideoCoverFile);
+
+      let pageCount = 0;
+      let coverBlob: Blob | null = null;
+      if (selectedFile) {
+        const arrayBuffer = await selectedFile.arrayBuffer();
+        const extracted = await extractPdfMetadataAndCover(arrayBuffer);
+        pageCount = extracted.pageCount;
+        coverBlob = extracted.coverBlob;
+      }
+
+      if (!hasPdf && hasVideo && onUploadVideoStory && !hasAudio) {
+        await onUploadVideoStory({
+          title: savedTitle,
+          category,
+          ageRange,
+          isFree: accessType === 'gratis',
+          videoUrl: trimmedVideoUrl,
+          coverFile: selectedVideoCoverFile,
+        });
+      } else {
+        await onUploadPdfStory({
+          title: savedTitle,
+          category,
+          ageRange,
+          isFree: accessType === 'gratis',
+          pageCount,
+          pdfFile: selectedFile,
+          coverBlob,
+          audioFile: selectedAudioFile,
+          videoUrl: hasVideo ? trimmedVideoUrl : null,
+          coverFile: !hasPdf ? selectedVideoCoverFile : null,
+        });
+      }
+
       setTitle('');
       setSelectedFile(null);
       setSelectedAudioFile(null);
+      setVideoUrlInput('');
+      setSelectedVideoCoverFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
       if (audioFileInputRef.current) {
         audioFileInputRef.current.value = '';
       }
+      if (videoCoverInputRef.current) {
+        videoCoverInputRef.current.value = '';
+      }
+
+      const publishedParts: string[] = [];
+      if (hasPdf) {
+        publishedParts.push(
+          `PDF (${pageCount} ${pageCount === 1 ? 'página' : 'páginas'})`
+        );
+      }
+      if (hasAudio) {
+        publishedParts.push('áudio MP3');
+      }
+      if (hasVideo) {
+        publishedParts.push(`vídeo do YouTube (ID ${extractedVideoId})`);
+      }
+
       setUploadFeedback({
         type: 'success',
-        message: `História "${savedTitle}" (${pageCount} ${
-          pageCount === 1 ? 'página' : 'páginas'
-        }) publicada no Supabase com PDF, capa da Página 1${
-          hadAudio ? ' e narração em MP3' : ''
+        message: `História "${savedTitle}" publicada na estante com ${publishedParts.join(
+          ' + '
+        )}${
+          !hasPdf && hasVideo
+            ? hadCustomCover
+              ? ' e capa personalizada'
+              : ' e miniatura automática do YouTube'
+            : ''
         }!`,
       });
     } catch (err) {
@@ -679,7 +688,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         message:
           err instanceof Error
             ? err.message
-            : 'Não foi possível enviar o arquivo PDF para o Supabase.',
+            : 'Não foi possível salvar a história no Supabase.',
       });
     } finally {
       setUploading(false);
@@ -692,16 +701,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditError(null);
     setConfirmDeleteStoryId(null);
     setEditingStoryId(story.id);
-    setEditMediaType(normalizeMediaType(story.mediaType));
     setEditTitle(story.title);
     setEditCategory(story.category);
     setEditAgeRange(story.ageRange);
     setEditAccessType(story.accessType);
+    setEditPdfFile(null);
     setEditAudioFile(null);
     setEditRemoveAudio(false);
     setEditVideoUrl(story.videoUrl ?? '');
+    setEditRemoveVideo(false);
     setEditCoverFile(null);
     setEditUseYoutubeThumb(false);
+    if (editPdfInputRef.current) {
+      editPdfInputRef.current.value = '';
+    }
     if (editAudioInputRef.current) {
       editAudioInputRef.current.value = '';
     }
@@ -712,18 +725,52 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const cancelEditingStory = () => {
     setEditingStoryId(null);
+    setEditPdfFile(null);
     setEditAudioFile(null);
     setEditRemoveAudio(false);
     setEditVideoUrl('');
+    setEditRemoveVideo(false);
     setEditCoverFile(null);
     setEditUseYoutubeThumb(false);
     setEditError(null);
+    if (editPdfInputRef.current) {
+      editPdfInputRef.current.value = '';
+    }
     if (editAudioInputRef.current) {
       editAudioInputRef.current.value = '';
     }
     if (editCoverInputRef.current) {
       editCoverInputRef.current.value = '';
     }
+  };
+
+  const handleEditPdfFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    setEditError(null);
+    if (!file) {
+      setEditPdfFile(null);
+      return;
+    }
+    if (
+      file.type !== 'application/pdf' &&
+      !file.name.toLowerCase().endsWith('.pdf')
+    ) {
+      setEditPdfFile(null);
+      if (editPdfInputRef.current) {
+        editPdfInputRef.current.value = '';
+      }
+      setEditError('Por favor, selecione um arquivo no formato .pdf.');
+      return;
+    }
+    if (file.size > MAX_PDF_SIZE_BYTES) {
+      setEditPdfFile(null);
+      if (editPdfInputRef.current) {
+        editPdfInputRef.current.value = '';
+      }
+      setEditError('O arquivo PDF ultrapassa o limite máximo de 50 MB.');
+      return;
+    }
+    setEditPdfFile(file);
   };
 
   const handleEditAudioFileChange = (
@@ -779,16 +826,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
 
-    if (editMediaType === 'video') {
-      if (!extractYouTubeVideoId(editVideoUrl)) {
-        setEditError(
-          'Link do YouTube inválido. Cole um link válido do YouTube (watch, youtu.be, shorts ou embed).'
-        );
-        return;
-      }
-    } else if (!story.pdfUrl) {
+    const trimmedEditVideoUrl = editVideoUrl.trim();
+    const detectedEditVideoId =
+      !editRemoveVideo && trimmedEditVideoUrl
+        ? extractYouTubeVideoId(trimmedEditVideoUrl)
+        : null;
+
+    if (!editRemoveVideo && trimmedEditVideoUrl && !detectedEditVideoId) {
       setEditError(
-        'Esta história foi cadastrada como vídeo e não possui arquivo PDF vinculado. Para publicar um PDF, crie uma nova história em PDF.'
+        'Link do YouTube inválido. Cole um link válido do YouTube (watch, youtu.be, shorts ou embed).'
+      );
+      return;
+    }
+
+    const finalHasPdf = hasPdfMedia(story) || Boolean(editPdfFile);
+    const finalHasVideo = Boolean(detectedEditVideoId);
+    const shouldRemoveVideo =
+      editRemoveVideo ||
+      (hasVideoMedia(story) && trimmedEditVideoUrl.length === 0);
+
+    if (!finalHasPdf && !finalHasVideo) {
+      setEditError(
+        'A história precisa manter pelo menos um arquivo PDF ou um link de vídeo do YouTube.'
       );
       return;
     }
@@ -796,18 +855,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSavingStoryEdit(true);
     setBusyStoryId(story.id);
     try {
+      let newPdfPageCount: number | undefined;
+      let newPdfCoverBlob: Blob | null = null;
+      if (editPdfFile) {
+        const arrayBuffer = await editPdfFile.arrayBuffer();
+        const extracted = await extractPdfMetadataAndCover(arrayBuffer);
+        newPdfPageCount = extracted.pageCount;
+        newPdfCoverBlob = extracted.coverBlob;
+      }
+
       await onUpdateStory(story, {
         title: editTitle.trim(),
         category: editCategory || story.category,
         ageRange: editAgeRange,
         isFree: editAccessType === 'gratis',
-        mediaType: editMediaType,
-        videoUrl: editMediaType === 'video' ? editVideoUrl.trim() : null,
-        coverFile: editMediaType === 'video' ? editCoverFile : null,
-        useYoutubeThumbnail:
-          editMediaType === 'video' ? editUseYoutubeThumb : false,
-        audioFile: editMediaType === 'pdf' ? editAudioFile : null,
-        removeAudio: editMediaType === 'pdf' ? editRemoveAudio : false,
+        pdfFile: editPdfFile,
+        coverBlob: newPdfCoverBlob,
+        pageCount: newPdfPageCount,
+        videoUrl: shouldRemoveVideo
+          ? null
+          : finalHasVideo
+          ? trimmedEditVideoUrl
+          : undefined,
+        removeVideo: shouldRemoveVideo,
+        coverFile: !finalHasPdf ? editCoverFile : null,
+        useYoutubeThumbnail: !finalHasPdf ? editUseYoutubeThumb : false,
+        audioFile: editAudioFile,
+        removeAudio: editRemoveAudio,
       });
       // Automatically close the edit panel and display green confirmation in the list
       cancelEditingStory();
@@ -1373,60 +1447,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* SUB-TAB 1: Upload PDF & Manage Stories */}
       {activeSubTab === 'upload' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Upload Form (PDF Comic or YouTube Unlisted Video) */}
+          {/* Upload Form (PDF + optional MP3 + optional YouTube Video on the same screen) */}
           <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-5 sm:p-6 shadow-sm space-y-4">
-            <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
-              Nova História
-            </h2>
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#022359] dark:text-[#E7F1F9]">
+                Nova História
+              </h2>
+              <p className="mt-0.5 text-xs font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
+                Envie PDF, áudio MP3 e/ou vídeo do YouTube na mesma história.
+              </p>
+            </div>
 
             <form onSubmit={handleUploadSubmit} className="space-y-4">
-              {/* Content Type Selector: PDF Comic vs YouTube Video */}
-              <div>
-                <p className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5">
-                  Tipo de conteúdo
-                </p>
-                <div
-                  role="group"
-                  aria-label="Tipo de conteúdo da história"
-                  className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)]"
-                >
-                  <button
-                    type="button"
-                    data-testid="upload-media-type-pdf"
-                    aria-pressed={uploadMediaType === 'pdf'}
-                    onClick={() => {
-                      setUploadMediaType('pdf');
-                      setUploadFeedback(null);
-                    }}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
-                      uploadMediaType === 'pdf'
-                        ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-sm'
-                        : 'text-[#022359] dark:text-[#CBD5E1] hover:bg-white/70 dark:hover:bg-[#112240]'
-                    }`}
-                  >
-                    <span aria-hidden="true">📄</span>
-                    <span>Gibi em PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="upload-media-type-video"
-                    aria-pressed={uploadMediaType === 'video'}
-                    onClick={() => {
-                      setUploadMediaType('video');
-                      setUploadFeedback(null);
-                    }}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
-                      uploadMediaType === 'video'
-                        ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-sm'
-                        : 'text-[#022359] dark:text-[#CBD5E1] hover:bg-white/70 dark:hover:bg-[#112240]'
-                    }`}
-                  >
-                    <span aria-hidden="true">▶️</span>
-                    <span>Vídeo do YouTube</span>
-                  </button>
-                </div>
-              </div>
-
               <div>
                 <label
                   htmlFor="story-title"
@@ -1536,194 +1568,213 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </button>
               </div>
 
-              {uploadMediaType === 'pdf' ? (
-                <>
-                  {/* Real PDF File Picker */}
-                  <div>
-                    <label
-                      htmlFor="story-pdf-file"
-                      className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
-                    >
-                      Arquivo PDF do Gibi (.pdf)
-                    </label>
-                    <div className="rounded-2xl border-2 border-dashed border-[#005EB2]/55 dark:border-[#FBD705]/50 bg-[#E7F1F9]/60 dark:bg-[#0B1A33]/70 p-4 text-center">
-                      <input
-                        ref={fileInputRef}
-                        id="story-pdf-file"
-                        data-testid="story-pdf-input"
-                        type="file"
-                        accept="application/pdf,.pdf"
-                        onChange={handleFileChange}
-                        className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#005EB2] file:text-white hover:file:bg-[#004c91] cursor-pointer"
-                      />
-                      {selectedFile ? (
-                        <p className="mt-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705] flex items-center justify-center gap-1.5 truncate">
-                          <FileText className="w-4 h-4 shrink-0" />
-                          {selectedFile.name} (
-                          {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
-                        </p>
-                      ) : (
-                        <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
-                          O PDF e a capa (Página 1) serão salvos no bucket{' '}
-                          <span className="font-mono">comics</span> do Supabase.
-                        </p>
-                      )}
+              {/* 1. Optional PDF File Picker (required only if no YouTube video) */}
+              <div>
+                <label
+                  htmlFor="story-pdf-file"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
+                >
+                  Arquivo PDF do Gibi (.pdf) — Opcional
+                </label>
+                <div className="rounded-2xl border-2 border-dashed border-[#005EB2]/55 dark:border-[#FBD705]/50 bg-[#E7F1F9]/60 dark:bg-[#0B1A33]/70 p-3.5 text-center">
+                  <input
+                    ref={fileInputRef}
+                    id="story-pdf-file"
+                    data-testid="story-pdf-input"
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={handleFileChange}
+                    className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#005EB2] file:text-white hover:file:bg-[#004c91] cursor-pointer"
+                  />
+                  {selectedFile ? (
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
+                      <FileText className="w-4 h-4 shrink-0" />
+                      <span className="truncate max-w-[200px]">
+                        {selectedFile.name} (
+                        {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearSelectedPdf}
+                        aria-label="Remover arquivo PDF selecionado"
+                        className="px-2 py-0.5 rounded-lg bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] text-[11px] font-extrabold hover:bg-[#FC2E5E]/25"
+                      >
+                        Limpar
+                      </button>
                     </div>
-                  </div>
+                  ) : (
+                    <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
+                      Obrigatório se não houver vídeo. A capa (Página 1) é gerada
+                      automaticamente.
+                    </p>
+                  )}
+                </div>
+              </div>
 
-                  {/* Optional MP3 Narration Audio Picker */}
-                  <div>
-                    <label
-                      htmlFor="story-audio-file"
-                      className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
-                    >
-                      Áudio da Narração (.mp3) — Opcional
-                    </label>
-                    <div className="rounded-2xl border border-dashed border-[#005EB2]/45 dark:border-[#3B598A] bg-[#E7F1F9]/55 dark:bg-[#0B1A33]/70 p-3.5 text-center">
-                      <input
-                        ref={audioFileInputRef}
-                        id="story-audio-file"
-                        data-testid="story-audio-input"
-                        type="file"
-                        accept="audio/mpeg,.mp3"
-                        onChange={handleAudioFileChange}
-                        className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
-                      />
-                      {selectedAudioFile ? (
-                        <div className="mt-2 flex items-center justify-center gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
-                          <Headphones className="w-4 h-4 shrink-0" />
-                          <span className="truncate max-w-[200px]">
-                            {selectedAudioFile.name} (
-                            {(selectedAudioFile.size / (1024 * 1024)).toFixed(2)}{' '}
-                            MB)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleClearSelectedAudio}
-                            aria-label="Remover áudio MP3 selecionado"
-                            className="px-2 py-0.5 rounded-lg bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] text-[11px] font-extrabold hover:bg-[#FC2E5E]/25"
-                          >
-                            Limpar
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
-                          Salvo na pasta <span className="font-mono">audios/</span>{' '}
-                          do bucket <span className="font-mono">comics</span>. Se
-                          ficar vazio, o leitor usa o modo padrão.
-                        </p>
-                      )}
+              {/* 2. Optional MP3 Narration Audio Picker */}
+              <div>
+                <label
+                  htmlFor="story-audio-file"
+                  className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
+                >
+                  Áudio da Narração (.mp3) — Opcional
+                </label>
+                <div className="rounded-2xl border border-dashed border-[#005EB2]/45 dark:border-[#3B598A] bg-[#E7F1F9]/55 dark:bg-[#0B1A33]/70 p-3.5 text-center">
+                  <input
+                    ref={audioFileInputRef}
+                    id="story-audio-file"
+                    data-testid="story-audio-input"
+                    type="file"
+                    accept="audio/mpeg,.mp3"
+                    onChange={handleAudioFileChange}
+                    className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
+                  />
+                  {selectedAudioFile ? (
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
+                      <Headphones className="w-4 h-4 shrink-0" />
+                      <span className="truncate max-w-[200px]">
+                        {selectedAudioFile.name} (
+                        {(selectedAudioFile.size / (1024 * 1024)).toFixed(2)}{' '}
+                        MB)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearSelectedAudio}
+                        aria-label="Remover áudio MP3 selecionado"
+                        className="px-2 py-0.5 rounded-lg bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] text-[11px] font-extrabold hover:bg-[#FC2E5E]/25"
+                      >
+                        Limpar
+                      </button>
                     </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* YouTube Unlisted Video Link Input + Live ID/Thumbnail Preview */}
-                  {(() => {
-                    const detectedVideoId = extractYouTubeVideoId(videoUrlInput);
-                    return (
-                      <div>
-                        <label
-                          htmlFor="story-video-url"
-                          className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
-                        >
-                          Link do vídeo no YouTube (Não listado)
-                        </label>
-                        <input
-                          id="story-video-url"
-                          data-testid="story-video-url-input"
-                          type="url"
-                          placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..."
-                          value={videoUrlInput}
-                          onChange={(e) => {
-                            setVideoUrlInput(e.target.value);
+                  ) : (
+                    <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
+                      Narração em MP3 para acompanhar a leitura do gibi no leitor.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* 3. Optional YouTube Unlisted Video Link Input + Live ID/Thumbnail Preview */}
+              {(() => {
+                const detectedVideoId = extractYouTubeVideoId(videoUrlInput);
+                return (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="story-video-url"
+                        className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8]"
+                      >
+                        Link do Vídeo no YouTube (Não listado) — Opcional
+                      </label>
+                      {videoUrlInput.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVideoUrlInput('');
                             setUploadFeedback(null);
                           }}
-                          className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
-                        />
-                        {videoUrlInput.trim().length > 0 &&
-                          (detectedVideoId ? (
-                            <div
-                              data-testid="upload-youtube-preview"
-                              className="mt-2.5 rounded-xl bg-[#E7F1F9]/80 dark:bg-[#0B1A33] border border-[#16A34A]/35 p-2.5 flex items-center gap-3"
-                            >
-                              <img
-                                src={
-                                  buildYouTubeThumbnailUrl(detectedVideoId) ??
-                                  undefined
-                                }
-                                alt="Miniatura do vídeo no YouTube"
-                                referrerPolicy="no-referrer"
-                                className="w-20 h-12 rounded-lg object-cover shrink-0 border border-[#C4DCF2] dark:border-[#243B61]"
-                              />
-                              <div className="min-w-0 text-left">
-                                <p className="text-[11px] font-extrabold text-[#15803D] dark:text-[#4ADE80] flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                  Vídeo identificado
-                                </p>
-                                <p className="text-[11px] font-mono font-bold text-[#022359]/75 dark:text-[#CBD5E1] truncate">
-                                  ID: {detectedVideoId}
-                                </p>
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="mt-1.5 text-[11px] font-bold text-[#C50606] dark:text-[#FC2E5E] flex items-center gap-1">
-                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                              Não foi possível identificar o ID do vídeo. Aceita
-                              links watch?v=, youtu.be/, shorts/ ou embed/.
-                            </p>
-                          ))}
-                      </div>
-                    );
-                  })()}
-
-                  {/* Optional Custom Cover Image Upload for Video */}
-                  <div>
-                    <label
-                      htmlFor="story-video-cover"
-                      className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
-                    >
-                      Capa (imagem) — Opcional
-                    </label>
-                    <div className="rounded-2xl border border-dashed border-[#005EB2]/45 dark:border-[#3B598A] bg-[#E7F1F9]/55 dark:bg-[#0B1A33]/70 p-3.5 text-center">
-                      <input
-                        ref={videoCoverInputRef}
-                        id="story-video-cover"
-                        data-testid="story-video-cover-input"
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
-                        onChange={handleVideoCoverFileChange}
-                        className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
-                      />
-                      {selectedVideoCoverFile ? (
-                        <div className="mt-2 flex items-center justify-center gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
-                          <ImageIcon className="w-4 h-4 shrink-0" />
-                          <span className="truncate max-w-[200px]">
-                            {selectedVideoCoverFile.name}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleClearSelectedVideoCover}
-                            aria-label="Remover capa personalizada selecionada"
-                            className="px-2 py-0.5 rounded-lg bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] text-[11px] font-extrabold hover:bg-[#FC2E5E]/25"
-                          >
-                            Limpar
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
-                          Se ficar vazio, usaremos automaticamente a miniatura do
-                          YouTube como capa na estante.
-                        </p>
+                          className="text-[11px] font-extrabold text-[#C50606] dark:text-[#FC2E5E] hover:underline"
+                        >
+                          Limpar
+                        </button>
                       )}
                     </div>
+                    <input
+                      id="story-video-url"
+                      data-testid="story-video-url-input"
+                      type="url"
+                      placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..."
+                      value={videoUrlInput}
+                      onChange={(e) => {
+                        setVideoUrlInput(e.target.value);
+                        setUploadFeedback(null);
+                      }}
+                      className="w-full min-h-[44px] rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] px-3.5 text-sm font-semibold text-[#022359] dark:text-[#E7F1F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                    />
+                    {videoUrlInput.trim().length > 0 &&
+                      (detectedVideoId ? (
+                        <div
+                          data-testid="upload-youtube-preview"
+                          className="mt-2.5 rounded-xl bg-[#E7F1F9]/80 dark:bg-[#0B1A33] border border-[#16A34A]/35 p-2.5 flex items-center gap-3"
+                        >
+                          <img
+                            src={
+                              buildYouTubeThumbnailUrl(detectedVideoId) ??
+                              undefined
+                            }
+                            alt="Miniatura do vídeo no YouTube"
+                            referrerPolicy="no-referrer"
+                            className="w-20 h-12 rounded-lg object-cover shrink-0 border border-[#C4DCF2] dark:border-[#243B61]"
+                          />
+                          <div className="min-w-0 text-left">
+                            <p className="text-[11px] font-extrabold text-[#15803D] dark:text-[#4ADE80] flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              Vídeo identificado
+                            </p>
+                            <p className="text-[11px] font-mono font-bold text-[#022359]/75 dark:text-[#CBD5E1] truncate">
+                              ID: {detectedVideoId}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="mt-1.5 text-[11px] font-bold text-[#C50606] dark:text-[#FC2E5E] flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          Não foi possível identificar o ID do vídeo. Aceita
+                          links watch?v=, youtu.be/, shorts/ ou embed/.
+                        </p>
+                      ))}
                   </div>
-                </>
+                );
+              })()}
+
+              {/* Optional Custom Cover Image Upload (shown for video-only stories without a PDF) */}
+              {!selectedFile && extractYouTubeVideoId(videoUrlInput) && (
+                <div>
+                  <label
+                    htmlFor="story-video-cover"
+                    className="block text-xs font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1.5"
+                  >
+                    Capa (imagem) — Opcional
+                  </label>
+                  <div className="rounded-2xl border border-dashed border-[#005EB2]/45 dark:border-[#3B598A] bg-[#E7F1F9]/55 dark:bg-[#0B1A33]/70 p-3.5 text-center">
+                    <input
+                      ref={videoCoverInputRef}
+                      id="story-video-cover"
+                      data-testid="story-video-cover-input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                      onChange={handleVideoCoverFileChange}
+                      className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
+                    />
+                    {selectedVideoCoverFile ? (
+                      <div className="mt-2 flex items-center justify-center gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
+                        <ImageIcon className="w-4 h-4 shrink-0" />
+                        <span className="truncate max-w-[200px]">
+                          {selectedVideoCoverFile.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleClearSelectedVideoCover}
+                          aria-label="Remover capa personalizada selecionada"
+                          className="px-2 py-0.5 rounded-lg bg-[#FC2E5E]/15 text-[#C50606] dark:text-[#FC2E5E] text-[11px] font-extrabold hover:bg-[#FC2E5E]/25"
+                        >
+                          Limpar
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-[11px] font-semibold text-[#022359]/65 dark:text-[#94A3B8]">
+                        Se ficar vazio, usaremos automaticamente a miniatura do
+                        YouTube como capa na estante.
+                      </p>
+                    )}
+                  </div>
+                </div>
               )}
 
               {uploadFeedback && (
                 <div
                   role="alert"
+                  data-testid="upload-story-feedback"
                   className={`rounded-xl p-3 text-xs font-bold flex items-start gap-2 ${
                     uploadFeedback.type === 'success'
                       ? 'bg-[#16A34A]/15 text-[#15803D] dark:text-[#4ADE80]'
@@ -1742,20 +1793,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="submit"
                 disabled={uploading}
+                data-testid="upload-story-submit"
                 className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] disabled:opacity-60 text-[#08142B] font-display font-bold text-base inline-flex items-center justify-center gap-2 shadow-md transition-all"
               >
                 {uploading ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    {uploadMediaType === 'video'
-                      ? selectedVideoCoverFile
-                        ? 'Enviando capa e salvando vídeo...'
-                        : 'Salvando vídeo no Supabase...'
-                      : selectedAudioFile
-                      ? 'Enviando capa, PDF e áudio MP3...'
-                      : 'Enviando capa e PDF para o Supabase...'}
+                    Salvando história no Supabase...
                   </>
-                ) : uploadMediaType === 'video' ? (
+                ) : !selectedFile && extractYouTubeVideoId(videoUrlInput) ? (
                   <>
                     <Video className="w-5 h-5" />
                     Publicar Vídeo na Estante
@@ -1990,7 +2036,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <div className="divide-y divide-[#D5E6F6] dark:divide-[rgba(148,163,184,0.14)]">
                     {filteredAdminStories.map((story) => {
                       const isFree = story.accessType === 'gratis';
-                      const isVideo = isVideoStory(story);
+                      const hasPdf = hasPdfMedia(story);
+                      const hasVideo = hasVideoMedia(story);
+                      const hasBoth = hasBothMedia(story);
+                      const videoOnly = isVideoOnlyStory(story);
                       const isConfirming = confirmDeleteStoryId === story.id;
                       const isEditing = editingStoryId === story.id;
                       const isBusy = busyStoryId === story.id;
@@ -2003,36 +2052,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <StoryCoverArt story={story} />
                           </div>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <p className="font-display font-bold text-sm text-[#022359] dark:text-[#E7F1F9] truncate max-w-full">
                                 {story.title}
                               </p>
-                              {isVideo && (
-                                <span
-                                  data-testid="story-video-badge-admin"
-                                  title="História em vídeo do YouTube"
-                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FC2E5E]/15 dark:bg-[#FC2E5E]/25 border border-[#FC2E5E]/30 text-[#C50606] dark:text-[#FDA4AF] text-[10px] font-extrabold whitespace-nowrap"
-                                >
-                                  🎬 Vídeo
-                                </span>
-                              )}
-                              {!isVideo && story.audioUrl && (
+                              {story.audioUrl && (
                                 <span
                                   data-testid="story-audio-badge"
-                                  title="Esta história já possui narração em MP3 salva"
+                                  title="Esta história possui narração em MP3 salva"
                                   className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1D6FD6]/15 dark:bg-[#1D6FD6]/25 border border-[#1D6FD6]/25 text-[#005EB2] dark:text-[#93C5FD] text-[10px] font-extrabold whitespace-nowrap"
                                 >
                                   🎵 Áudio
                                 </span>
                               )}
+                              {hasVideo && (
+                                <span
+                                  data-testid="story-video-badge-admin"
+                                  title="Esta história possui vídeo do YouTube vinculado"
+                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FC2E5E]/15 dark:bg-[#FC2E5E]/25 border border-[#FC2E5E]/30 text-[#C50606] dark:text-[#FDA4AF] text-[10px] font-extrabold whitespace-nowrap"
+                                >
+                                  🎬 Vídeo
+                                </span>
+                              )}
                             </div>
                             <p className="text-xs font-semibold text-[#022359]/65 dark:text-[#94A3B8] truncate">
                               {story.category} · {story.ageRange} ·{' '}
-                              {isVideo
-                                ? 'Vídeo'
-                                : `${story.pageCount} ${
+                              {hasPdf
+                                ? `${story.pageCount} ${
                                     story.pageCount === 1 ? 'pág.' : 'págs.'
-                                  }`}
+                                  }${hasVideo ? ' · Vídeo' : ''}`
+                                : 'Vídeo'}
                             </p>
                           </div>
                         </div>
@@ -2042,13 +2091,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             type="button"
                             onClick={() => onPreviewStory(story)}
                             aria-label={
-                              isVideo
+                              videoOnly
                                 ? `Assistir vídeo ${story.title}`
+                                : hasBoth
+                                ? `Abrir opções de leitura ou vídeo para ${story.title}`
                                 : `Abrir leitor para ${story.title}`
                             }
                             className="min-h-[38px] px-2.5 rounded-xl bg-[#E7F1F9] dark:bg-[#0B1A33] text-[#005EB2] dark:text-[#FBD705] hover:opacity-90 text-xs font-bold inline-flex items-center gap-1"
                           >
-                            {isVideo ? (
+                            {videoOnly ? (
                               <>
                                 <Play className="w-3.5 h-3.5 fill-current" />
                                 Assistir
@@ -2056,7 +2107,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             ) : (
                               <>
                                 <BookOpen className="w-3.5 h-3.5" />
-                                Ler
+                                {hasBoth ? 'Abrir' : 'Ler'}
                               </>
                             )}
                           </button>
@@ -2132,14 +2183,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Inline Edit Story Panel (PDF + MP3 OR YouTube Video + Cover) */}
+                      {/* Inline Edit Story Panel (All media fields visible & preserved independently) */}
                       {isEditing && (
-                        <div className="rounded-2xl bg-[#E7F1F9]/75 dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.18)] p-4 space-y-3">
+                        <div
+                          data-testid="edit-story-panel"
+                          className="rounded-2xl bg-[#E7F1F9]/75 dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.18)] p-4 space-y-3"
+                        >
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-xs font-extrabold uppercase tracking-wide text-[#005EB2] dark:text-[#FBD705]">
-                              {editMediaType === 'video'
-                                ? 'Editar Vídeo do YouTube'
-                                : 'Editar História e Áudio MP3'}
+                              Editar História (PDF, Áudio MP3 e Vídeo)
                             </p>
                             <button
                               type="button"
@@ -2149,53 +2201,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             >
                               <X className="w-4 h-4" />
                             </button>
-                          </div>
-
-                          {/* Content Type Selector inside Edit Panel */}
-                          <div>
-                            <p className="block text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/75 dark:text-[#94A3B8] mb-1">
-                              Tipo de conteúdo
-                            </p>
-                            <div
-                              role="group"
-                              aria-label="Tipo de conteúdo na edição"
-                              className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61]"
-                            >
-                              <button
-                                type="button"
-                                data-testid="edit-media-type-pdf"
-                                aria-pressed={editMediaType === 'pdf'}
-                                onClick={() => {
-                                  setEditMediaType('pdf');
-                                  setEditError(null);
-                                }}
-                                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
-                                  editMediaType === 'pdf'
-                                    ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-xs'
-                                    : 'text-[#022359] dark:text-[#CBD5E1] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]'
-                                }`}
-                              >
-                                <span aria-hidden="true">📄</span>
-                                <span>Gibi em PDF</span>
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="edit-media-type-video"
-                                aria-pressed={editMediaType === 'video'}
-                                onClick={() => {
-                                  setEditMediaType('video');
-                                  setEditError(null);
-                                }}
-                                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
-                                  editMediaType === 'video'
-                                    ? 'bg-[#005EB2] dark:bg-[#1D6FD6] text-white shadow-xs'
-                                    : 'text-[#022359] dark:text-[#CBD5E1] hover:bg-[#E7F1F9] dark:hover:bg-[#0B1A33]'
-                                }`}
-                              >
-                                <span aria-hidden="true">▶️</span>
-                                <span>Vídeo do YouTube</span>
-                              </button>
-                            </div>
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2307,123 +2312,219 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             </div>
                           </div>
 
-                          {editMediaType === 'pdf' ? (
-                            /* Optional MP3 Narration Section in Edit Mode */
-                            <div className="rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3 space-y-2.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <label
-                                  htmlFor={`edit-audio-${story.id}`}
-                                  className="text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/80 dark:text-[#94A3B8] inline-flex items-center gap-1.5"
-                                >
-                                  <Headphones className="w-3.5 h-3.5 text-[#1D6FD6] dark:text-[#FBD705]" />
-                                  Áudio da Narração (.mp3)
-                                </label>
-                                {story.audioUrl &&
-                                  !editRemoveAudio &&
-                                  !editAudioFile && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditRemoveAudio(true)}
-                                      className="text-[11px] font-bold text-[#C50606] dark:text-[#FC2E5E] hover:underline"
-                                    >
-                                      Remover áudio atual
-                                    </button>
-                                  )}
-                              </div>
-
-                              {story.audioUrl &&
-                                !editRemoveAudio &&
-                                !editAudioFile && (
-                                  <audio
-                                    controls
-                                    preload="none"
-                                    src={story.audioUrl}
-                                    className="w-full h-9"
-                                  />
-                                )}
-
-                              {editRemoveAudio && (
-                                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#C50606] dark:text-[#FC2E5E] bg-[#FC2E5E]/10 px-3 py-2 rounded-lg">
-                                  <span>
-                                    O áudio atual será removido ao salvar.
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditRemoveAudio(false)}
-                                    className="underline font-bold"
-                                  >
-                                    Desfazer
-                                  </button>
-                                </div>
+                          {/* 1. PDF Section in Edit Mode (preserved automatically unless replaced) */}
+                          <div className="rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`edit-pdf-${story.id}`}
+                                className="text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/80 dark:text-[#94A3B8] inline-flex items-center gap-1.5"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-[#1D6FD6] dark:text-[#FBD705]" />
+                                Arquivo PDF do Gibi (.pdf)
+                              </label>
+                              {hasPdf && !editPdfFile && (
+                                <span className="text-[11px] font-bold text-[#15803D] dark:text-[#4ADE80]">
+                                  PDF atual mantido ({story.pageCount}{' '}
+                                  {story.pageCount === 1 ? 'pág.' : 'págs.'})
+                                </span>
                               )}
-
-                              <input
-                                ref={editAudioInputRef}
-                                id={`edit-audio-${story.id}`}
-                                type="file"
-                                accept="audio/mpeg,.mp3"
-                                onChange={handleEditAudioFileChange}
-                                className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
-                              />
-                              {editAudioFile && (
-                                <p className="text-xs font-bold text-[#005EB2] dark:text-[#FBD705] truncate">
-                                  Novo MP3: {editAudioFile.name} (
+                            </div>
+                            <input
+                              ref={editPdfInputRef}
+                              id={`edit-pdf-${story.id}`}
+                              data-testid="edit-pdf-input"
+                              type="file"
+                              accept="application/pdf,.pdf"
+                              onChange={handleEditPdfFileChange}
+                              className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#005EB2] file:text-white hover:file:bg-[#004c91] cursor-pointer"
+                            />
+                            {editPdfFile && (
+                              <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#005EB2] dark:text-[#FBD705]">
+                                <span className="truncate">
+                                  Novo PDF: {editPdfFile.name} (
                                   {(
-                                    editAudioFile.size /
+                                    editPdfFile.size /
                                     (1024 * 1024)
                                   ).toFixed(2)}{' '}
                                   MB)
-                                </p>
-                              )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditPdfFile(null);
+                                    if (editPdfInputRef.current) {
+                                      editPdfInputRef.current.value = '';
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#C50606] dark:text-[#FC2E5E] hover:underline shrink-0"
+                                >
+                                  Limpar
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* 2. Optional MP3 Narration Section in Edit Mode */}
+                          <div className="rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`edit-audio-${story.id}`}
+                                className="text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/80 dark:text-[#94A3B8] inline-flex items-center gap-1.5"
+                              >
+                                <Headphones className="w-3.5 h-3.5 text-[#1D6FD6] dark:text-[#FBD705]" />
+                                Áudio da Narração (.mp3) — Opcional
+                              </label>
+                              {story.audioUrl &&
+                                !editRemoveAudio &&
+                                !editAudioFile && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditRemoveAudio(true)}
+                                    className="text-[11px] font-bold text-[#C50606] dark:text-[#FC2E5E] hover:underline"
+                                  >
+                                    Remover áudio atual
+                                  </button>
+                                )}
                             </div>
-                          ) : (
-                            /* YouTube Link + Optional Custom Cover Section in Edit Mode */
-                            <div className="rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3 space-y-3">
-                              {(() => {
-                                const detectedEditId =
-                                  extractYouTubeVideoId(editVideoUrl);
-                                return (
-                                  <div>
+
+                            {story.audioUrl &&
+                              !editRemoveAudio &&
+                              !editAudioFile && (
+                                <audio
+                                  controls
+                                  preload="none"
+                                  src={story.audioUrl}
+                                  className="w-full h-9"
+                                />
+                              )}
+
+                            {editRemoveAudio && (
+                              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#C50606] dark:text-[#FC2E5E] bg-[#FC2E5E]/10 px-3 py-2 rounded-lg">
+                                <span>
+                                  O áudio atual será removido ao salvar.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditRemoveAudio(false)}
+                                  className="underline font-bold"
+                                >
+                                  Desfazer
+                                </button>
+                              </div>
+                            )}
+
+                            <input
+                              ref={editAudioInputRef}
+                              id={`edit-audio-${story.id}`}
+                              data-testid="edit-audio-input"
+                              type="file"
+                              accept="audio/mpeg,.mp3"
+                              onChange={handleEditAudioFileChange}
+                              className="block w-full text-xs text-[#022359] dark:text-[#E7F1F9] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#1D6FD6] file:text-white hover:file:bg-[#257BE6] cursor-pointer"
+                            />
+                            {editAudioFile && (
+                              <p className="text-xs font-bold text-[#005EB2] dark:text-[#FBD705] truncate">
+                                Novo MP3: {editAudioFile.name} (
+                                {(
+                                  editAudioFile.size /
+                                  (1024 * 1024)
+                                ).toFixed(2)}{' '}
+                                MB)
+                              </p>
+                            )}
+                          </div>
+
+                          {/* 3. Optional YouTube Video Section in Edit Mode (never erases PDF/MP3) */}
+                          <div className="rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3 space-y-2.5">
+                            {(() => {
+                              const detectedEditId = !editRemoveVideo
+                                ? extractYouTubeVideoId(editVideoUrl)
+                                : null;
+                              return (
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 mb-1">
                                     <label
                                       htmlFor={`edit-video-url-${story.id}`}
-                                      className="block text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/80 dark:text-[#94A3B8] mb-1"
+                                      className="text-[11px] font-extrabold uppercase tracking-wide text-[#022359]/80 dark:text-[#94A3B8] inline-flex items-center gap-1.5"
                                     >
-                                      Link do vídeo no YouTube (Não listado)
+                                      <Video className="w-3.5 h-3.5 text-[#FC2E5E]" />
+                                      Link do Vídeo no YouTube (Não listado) —
+                                      Opcional
                                     </label>
-                                    <input
-                                      id={`edit-video-url-${story.id}`}
-                                      data-testid="edit-video-url-input"
-                                      type="url"
-                                      placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..."
-                                      value={editVideoUrl}
-                                      onChange={(e) => {
-                                        setEditVideoUrl(e.target.value);
-                                        setEditError(null);
-                                      }}
-                                      className="w-full min-h-[40px] rounded-xl bg-[#E7F1F9]/60 dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] px-3 text-sm font-semibold text-[#022359] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
-                                    />
-                                    {detectedEditId && (
-                                      <div className="mt-2 flex items-center gap-2.5 text-[11px] font-bold text-[#15803D] dark:text-[#4ADE80]">
-                                        <img
-                                          src={
-                                            buildYouTubeThumbnailUrl(
-                                              detectedEditId
-                                            ) ?? undefined
-                                          }
-                                          alt="Miniatura do vídeo"
-                                          referrerPolicy="no-referrer"
-                                          className="w-16 h-10 rounded-md object-cover border border-[#C4DCF2] dark:border-[#243B61]"
-                                        />
-                                        <span className="font-mono">
-                                          ID: {detectedEditId}
-                                        </span>
-                                      </div>
+                                    {hasVideo && !editRemoveVideo && (
+                                      <button
+                                        type="button"
+                                        data-testid="edit-remove-video-button"
+                                        onClick={() => {
+                                          setEditRemoveVideo(true);
+                                          setEditError(null);
+                                        }}
+                                        className="text-[11px] font-bold text-[#C50606] dark:text-[#FC2E5E] hover:underline shrink-0"
+                                      >
+                                        Remover vídeo
+                                      </button>
                                     )}
                                   </div>
-                                );
-                              })()}
 
-                              <div className="space-y-1.5">
+                                  {editRemoveVideo ? (
+                                    <div
+                                      data-testid="edit-remove-video-banner"
+                                      className="flex items-center justify-between gap-2 text-xs font-semibold text-[#C50606] dark:text-[#FC2E5E] bg-[#FC2E5E]/10 px-3 py-2 rounded-lg"
+                                    >
+                                      <span>
+                                        O vídeo será removido ao salvar (o PDF e
+                                        o áudio serão mantidos).
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditRemoveVideo(false)
+                                        }
+                                        className="underline font-bold shrink-0"
+                                      >
+                                        Desfazer
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <input
+                                        id={`edit-video-url-${story.id}`}
+                                        data-testid="edit-video-url-input"
+                                        type="url"
+                                        placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..."
+                                        value={editVideoUrl}
+                                        onChange={(e) => {
+                                          setEditVideoUrl(e.target.value);
+                                          setEditError(null);
+                                        }}
+                                        className="w-full min-h-[40px] rounded-xl bg-[#E7F1F9]/60 dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[#243B61] px-3 text-sm font-semibold text-[#022359] dark:text-[#F1F5F9] focus:outline-none focus:ring-2 focus:ring-[#FBD705]"
+                                      />
+                                      {detectedEditId && (
+                                        <div className="mt-2 flex items-center gap-2.5 text-[11px] font-bold text-[#15803D] dark:text-[#4ADE80]">
+                                          <img
+                                            src={
+                                              buildYouTubeThumbnailUrl(
+                                                detectedEditId
+                                              ) ?? undefined
+                                            }
+                                            alt="Miniatura do vídeo"
+                                            referrerPolicy="no-referrer"
+                                            className="w-16 h-10 rounded-md object-cover border border-[#C4DCF2] dark:border-[#243B61]"
+                                          />
+                                          <span className="font-mono">
+                                            ID: {detectedEditId}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
+                            {/* Custom cover picker only needed for video-only stories without a PDF */}
+                            {!hasPdf && !editPdfFile && (
+                              <div className="space-y-1.5 pt-2 border-t border-[#C4DCF2]/60 dark:border-[rgba(148,163,184,0.14)]">
                                 <div className="flex items-center justify-between gap-2">
                                   <label
                                     htmlFor={`edit-cover-${story.id}`}
@@ -2480,8 +2581,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   </p>
                                 )}
                               </div>
-                            </div>
-                          )}
+                            )}
+                          </div>
 
                           {editError && (
                             <div

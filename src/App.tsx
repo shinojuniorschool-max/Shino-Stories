@@ -43,7 +43,11 @@ import {
   DEFAULT_FOREGROUND_REFRESH_COOLDOWN_MS,
   shouldTriggerForegroundRefresh,
 } from './utils/freshCatalog';
-import { isVideoStory } from './utils/youtubeHelpers';
+import {
+  hasPdfMedia,
+  hasVideoMedia,
+  resolveStoryOpenMode,
+} from './utils/youtubeHelpers';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { BottomNav, type PublicTab } from './components/BottomNav';
@@ -53,6 +57,7 @@ import { PassView } from './components/PassView';
 import { AdminView } from './components/AdminView';
 import { LockedStoryModal } from './components/LockedStoryModal';
 import { AccountModal } from './components/AccountModal';
+import { StoryFormatModal } from './components/StoryFormatModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 const StoryReader = lazy(() =>
   import('./components/StoryReader').then((m) => ({ default: m.StoryReader }))
@@ -90,7 +95,11 @@ function ShinoStoryAppShell() {
     () => storageService.loadStudentSession()
   );
 
-  const [readingStory, setReadingStory] = useState<Story | null>(null);
+  const [chooserStory, setChooserStory] = useState<Story | null>(null);
+  const [activeViewer, setActiveViewer] = useState<{
+    story: Story;
+    mode: 'pdf' | 'video';
+  } | null>(null);
   const [lockedModalStory, setLockedModalStory] = useState<Story | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
@@ -263,9 +272,18 @@ function ShinoStoryAppShell() {
     setActiveTab(tab);
   };
 
+  const openStoryByFormat = useCallback((story: Story) => {
+    const openMode = resolveStoryOpenMode(story);
+    if (openMode === 'choose') {
+      setChooserStory(story);
+    } else {
+      setActiveViewer({ story, mode: openMode });
+    }
+  }, []);
+
   const handleOpenStory = (story: Story) => {
     if (canReadStory(story, passState, new Date(), studentSession)) {
-      setReadingStory(story);
+      openStoryByFormat(story);
     } else {
       setLockedModalStory(story);
     }
@@ -305,7 +323,17 @@ function ShinoStoryAppShell() {
   const handleUpdateStory = async (story: Story, input: UpdateStoryInput) => {
     const updated = await storageService.updateStory(story, input);
     setStories((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setReadingStory((prev) => (prev && prev.id === updated.id ? updated : prev));
+    setChooserStory((prev) => (prev && prev.id === updated.id ? updated : prev));
+    setActiveViewer((prev) => {
+      if (!prev || prev.story.id !== updated.id) return prev;
+      if (prev.mode === 'video' && !hasVideoMedia(updated) && hasPdfMedia(updated)) {
+        return { story: updated, mode: 'pdf' };
+      }
+      if (prev.mode === 'pdf' && !hasPdfMedia(updated) && hasVideoMedia(updated)) {
+        return { story: updated, mode: 'video' };
+      }
+      return { ...prev, story: updated };
+    });
   };
 
   const handleToggleStoryAccess = async (storyId: string) => {
@@ -605,7 +633,7 @@ function ShinoStoryAppShell() {
                 onUpdateStory={handleUpdateStory}
                 onToggleStoryAccess={handleToggleStoryAccess}
                 onDeleteStory={handleDeleteStory}
-                onPreviewStory={(story) => setReadingStory(story)}
+                onPreviewStory={openStoryByFormat}
                 onAddCategory={handleAddCategory}
                 onRenameCategory={handleRenameCategory}
                 onDeleteCategory={handleDeleteCategory}
@@ -652,12 +680,32 @@ function ShinoStoryAppShell() {
         }}
       />
 
-      {/* Fullscreen Video Player (YouTube Unlisted) or PDF Storybook Reader */}
-      {readingStory &&
-        (isVideoStory(readingStory) ? (
+      {/* Format Chooser Modal when a story has BOTH PDF and YouTube Video */}
+      <StoryFormatModal
+        story={chooserStory}
+        onClose={() => setChooserStory(null)}
+        onChoosePdf={(selectedStory) => {
+          setChooserStory(null);
+          setActiveViewer({ story: selectedStory, mode: 'pdf' });
+        }}
+        onChooseVideo={(selectedStory) => {
+          setChooserStory(null);
+          setActiveViewer({ story: selectedStory, mode: 'video' });
+        }}
+      />
+
+      {/* Fullscreen Video Player (YouTube Unlisted) or PDF Storybook Reader with 1-tap cross-switching */}
+      {activeViewer &&
+        (activeViewer.mode === 'video' ? (
           <VideoPlayerModal
-            story={readingStory}
-            onClose={() => setReadingStory(null)}
+            story={activeViewer.story}
+            onClose={() => setActiveViewer(null)}
+            onSwitchToPdf={
+              hasPdfMedia(activeViewer.story)
+                ? () =>
+                    setActiveViewer({ story: activeViewer.story, mode: 'pdf' })
+                : undefined
+            }
           />
         ) : (
           <Suspense
@@ -671,8 +719,17 @@ function ShinoStoryAppShell() {
             }
           >
             <StoryReader
-              story={readingStory}
-              onClose={() => setReadingStory(null)}
+              story={activeViewer.story}
+              onClose={() => setActiveViewer(null)}
+              onSwitchToVideo={
+                hasVideoMedia(activeViewer.story)
+                  ? () =>
+                      setActiveViewer({
+                        story: activeViewer.story,
+                        mode: 'video',
+                      })
+                  : undefined
+              }
             />
           </Suspense>
         ))}

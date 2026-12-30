@@ -26,7 +26,11 @@ import {
   selectFeaturedStory,
 } from '../utils/accessRules';
 import { formatExpiresAtBR, isStudentPassValid } from '../utils/studentPass';
-import { isVideoStory } from '../utils/youtubeHelpers';
+import {
+  hasBothMedia,
+  hasVideoMedia,
+  isVideoOnlyStory,
+} from '../utils/youtubeHelpers';
 import { StoryCoverArt } from './StoryCoverArt';
 
 interface ShelfViewProps {
@@ -160,8 +164,10 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                 {featuredStory.title}
               </h1>
               <p className="text-sm sm:text-base text-[#E2E8F0]/90 dark:text-[#94A3B8] leading-relaxed">
-                {isVideoStory(featuredStory)
+                {isVideoOnlyStory(featuredStory)
                   ? 'Assista agora a esta história em vídeo educativa da Shino School em tela cheia!'
+                  : hasBothMedia(featuredStory)
+                  ? 'Leia este gibi educativo deslizando as páginas ou assista ao vídeo da história da Shino School!'
                   : 'Abra agora este gibi educativo da Shino School e leia deslizando as páginas como um livrinho de verdade!'}
               </p>
               <div className="pt-1 flex flex-wrap items-center gap-3">
@@ -170,12 +176,19 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                   onClick={() => onOpenStory(featuredStory)}
                   className="min-h-[46px] px-5 sm:px-6 py-2.5 rounded-2xl bg-[#FBD705] hover:bg-[#ffe135] active:scale-[0.98] text-[#08142B] font-display font-bold text-sm sm:text-base inline-flex items-center gap-2 shadow-md transition-all whitespace-nowrap"
                 >
-                  {isVideoStory(featuredStory) ? (
+                  {isVideoOnlyStory(featuredStory) ? (
                     <>
                       <Play className="w-5 h-5 fill-current" />
                       {featuredStory.accessType === 'gratis'
                         ? 'Assistir Agora Grátis'
                         : 'Assistir Vídeo'}
+                    </>
+                  ) : hasBothMedia(featuredStory) ? (
+                    <>
+                      <BookOpen className="w-5 h-5" />
+                      {featuredStory.accessType === 'gratis'
+                        ? 'Ler ou Assistir Grátis'
+                        : 'Ler ou Assistir'}
                     </>
                   ) : (
                     <>
@@ -188,11 +201,11 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                 </button>
                 <span className="text-xs font-semibold text-[#E2E8F0]/80 dark:text-[#94A3B8]">
                   {featuredStory.category} · {featuredStory.ageRange} ·{' '}
-                  {isVideoStory(featuredStory)
+                  {isVideoOnlyStory(featuredStory)
                     ? 'Vídeo'
                     : `${featuredStory.pageCount} ${
                         featuredStory.pageCount === 1 ? 'página' : 'páginas'
-                      }`}
+                      }${hasBothMedia(featuredStory) ? ' · Vídeo' : ''}`}
                 </span>
               </div>
             </div>
@@ -386,14 +399,17 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                 studentSession
               );
               const isFree = story.accessType === 'gratis';
-              const isVideo = isVideoStory(story);
+              const hasVideo = hasVideoMedia(story);
+              const hasBoth = hasBothMedia(story);
 
               return (
                 <button
                   key={story.id}
                   type="button"
                   onClick={() => onOpenStory(story)}
-                  aria-label={`${story.title}${isVideo ? ' (Vídeo)' : ''} — ${
+                  aria-label={`${story.title}${
+                    hasBoth ? ' (Gibi e Vídeo)' : hasVideo ? ' (Vídeo)' : ''
+                  } — ${
                     isFree
                       ? 'Grátis'
                       : unlocked
@@ -429,7 +445,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                     </div>
 
                     {/* Discreet Video Badge (bottom-left so it never overlaps access seal) */}
-                    {isVideo && (
+                    {hasVideo && (
                       <div className="absolute bottom-2.5 left-2.5 z-10">
                         <span
                           data-testid="story-video-badge"

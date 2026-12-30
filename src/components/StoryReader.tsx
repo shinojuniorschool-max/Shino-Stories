@@ -60,6 +60,7 @@ import {
 interface StoryReaderProps {
   story: Story;
   onClose: () => void;
+  onSwitchToVideo?: () => void;
 }
 
 type SpeechStatus = 'idle' | 'extracting' | 'playing' | 'paused';
@@ -67,7 +68,11 @@ type SpeechStatus = 'idle' | 'extracting' | 'playing' | 'paused';
 const ILLUSTRATED_PAGE_NOTICE =
   'Esta página é ilustrada e não possui texto automático para narração';
 
-export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
+export const StoryReader: React.FC<StoryReaderProps> = ({
+  story,
+  onClose,
+  onSwitchToVideo,
+}) => {
   const { isDark, toggleTheme } = useTheme();
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(Math.max(1, story.pageCount));
@@ -481,6 +486,16 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
     stopMp3Audio(true);
     onClose();
   }, [onClose, stopSpeech, stopMp3Audio]);
+
+  const handleSwitchToVideo = useCallback(() => {
+    if (!onSwitchToVideo) return;
+    stopSpeech(true);
+    stopMp3Audio(true);
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => undefined);
+    }
+    onSwitchToVideo();
+  }, [onSwitchToVideo, stopSpeech, stopMp3Audio]);
 
   const cancelAllRenderTasks = useCallback(() => {
     if (preloadTimerRef.current !== null) {
@@ -1098,6 +1113,20 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {onSwitchToVideo && (
+                <button
+                  type="button"
+                  onClick={handleSwitchToVideo}
+                  data-testid="reader-switch-to-video"
+                  aria-label="Assistir ao vídeo desta história"
+                  title="Assistir ao vídeo no YouTube"
+                  className="min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white font-display font-bold text-xs shadow-xs transition-all whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span>Vídeo</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={togglePageTurnSound}
@@ -1419,6 +1448,21 @@ export const StoryReader: React.FC<StoryReaderProps> = ({ story, onClose }) => {
                   <Moon className="w-4 h-4" />
                 )}
               </button>
+              {onSwitchToVideo && (
+                <button
+                  type="button"
+                  data-testid="fullscreen-switch-to-video"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSwitchToVideo();
+                  }}
+                  aria-label="Assistir ao vídeo desta história"
+                  className="min-h-[40px] px-3 rounded-xl flex items-center justify-center gap-1.5 bg-[#FC2E5E] hover:bg-[#e11d48] text-white font-display font-bold text-xs whitespace-nowrap transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span>Vídeo</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {

@@ -25,6 +25,7 @@ import {
   extractYouTubeVideoId,
   isYouTubeThumbnailUrl,
   normalizeMediaType,
+  resolveStoryMediaType,
   validateCoverImageFile,
 } from '../utils/youtubeHelpers';
 import {
@@ -59,10 +60,12 @@ export interface UploadStoryInput {
   category: string;
   ageRange: AgeRange;
   isFree: boolean;
-  pageCount: number;
-  pdfFile: File;
-  coverBlob: Blob;
+  pageCount?: number;
+  pdfFile?: File | null;
+  coverBlob?: Blob | null;
   audioFile?: File | null;
+  videoUrl?: string | null;
+  coverFile?: File | null;
 }
 
 export interface UploadVideoStoryInput {
@@ -80,7 +83,11 @@ export interface UpdateStoryInput {
   ageRange: AgeRange;
   isFree: boolean;
   mediaType?: MediaType;
+  pdfFile?: File | null;
+  coverBlob?: Blob | null;
+  pageCount?: number;
   videoUrl?: string | null;
+  removeVideo?: boolean;
   coverFile?: File | null;
   useYoutubeThumbnail?: boolean;
   audioFile?: File | null;
@@ -181,10 +188,15 @@ function mapStoryRow(row: StoryRow): Story {
   const isFree = Boolean(row.is_free);
   const ageRange: AgeRange =
     row.age_range === '8-10 anos' ? '8-10 anos' : '5-7 anos';
-  const mediaType = normalizeMediaType(row.media_type);
+  const cleanPdfUrl = row.pdf_url?.trim() ?? '';
   const cleanVideoUrl = row.video_url?.trim() || null;
-  const fallbackThumb =
-    mediaType === 'video' ? buildYouTubeThumbnailUrl(cleanVideoUrl) ?? '' : '';
+  const hasPdf = Boolean(cleanPdfUrl);
+  const hasVideo = Boolean(extractYouTubeVideoId(cleanVideoUrl));
+  const mediaType: MediaType =
+    hasPdf || hasVideo
+      ? resolveStoryMediaType(hasPdf, hasVideo)
+      : normalizeMediaType(row.media_type);
+  const fallbackThumb = buildYouTubeThumbnailUrl(cleanVideoUrl) ?? '';
   return {
     id: String(row.id),
     title: row.title,
@@ -193,7 +205,7 @@ function mapStoryRow(row: StoryRow): Story {
     isFree,
     accessType: isFree ? 'gratis' : 'exclusivo',
     mediaType,
-    pdfUrl: row.pdf_url ?? '',
+    pdfUrl: cleanPdfUrl,
     videoUrl: cleanVideoUrl,
     coverUrl: row.cover_url?.trim() || fallbackThumb,
     audioUrl: isValidAudioUrl(row.audio_url) ? row.audio_url!.trim() : null,
@@ -326,101 +338,174 @@ export const storageService: IStorageService = {
 
   async uploadPdfStory(input: UploadStoryInput): Promise<Story> {
     const supabase = requireSupabaseClient();
+    const hasPdf = Boolean(input.pdfFile);
+    const trimmedVideoUrl = input.videoUrl?.trim() ?? '';
+    const videoId = trimmedVideoUrl
+      ? extractYouTubeVideoId(trimmedVideoUrl)
+      : null;
+
+    if (trimmedVideoUrl && !videoId) {
+      throw new Error(
+        'Link do YouTube inválido. Cole um link válido do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).'
+      );
+    }
+
+    const hasVideo = Boolean(videoId);
+    if (!hasPdf && !hasVideo) {
+      throw new Error(
+        'Envie um arquivo PDF do gibi ou informe um link de vídeo do YouTube (ou ambos).'
+      );
+    }
+
     const slug = slugifyFilename(input.title);
     const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const pdfPath = `pdfs/${slug}-${stamp}.pdf`;
-    const coverPath = `covers/${slug}-${stamp}.jpg`;
     const uploadedPaths: string[] = [];
 
-    // 1. Upload PDF file to public "comics" bucket
-    const { error: pdfUploadError } = await supabase.storage
-      .from(COMICS_BUCKET)
-      .upload(pdfPath, input.pdfFile, {
-        contentType: 'application/pdf',
-        cacheControl: '3600',
-        upsert: false,
-      });
-
-    if (pdfUploadError) {
-      throw new Error(
-        `Erro ao enviar o PDF para o Storage (${COMICS_BUCKET}): ${pdfUploadError.message}`
-      );
-    }
-    uploadedPaths.push(pdfPath);
-
-    // 2. Upload Page 1 JPEG cover to public "comics" bucket
-    const { error: coverUploadError } = await supabase.storage
-      .from(COMICS_BUCKET)
-      .upload(coverPath, input.coverBlob, {
-        contentType: 'image/jpeg',
-        cacheControl: '3600',
-        upsert: false,
-      });
-
-    if (coverUploadError) {
-      await supabase.storage.from(COMICS_BUCKET).remove(uploadedPaths);
-      throw new Error(
-        `Erro ao enviar a capa para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
-      );
-    }
-    uploadedPaths.push(coverPath);
-
-    // 3. Optional MP3 narration audio upload to "comics" bucket (folder audios/)
+    let pdfPublicUrl: string | null = null;
+    let coverPublicUrl = '';
     let audioPublicUrl: string | null = null;
-    if (input.audioFile) {
-      const audioPath = buildAudioStoragePath(input.title, stamp);
-      const { error: audioUploadError } = await supabase.storage
-        .from(COMICS_BUCKET)
-        .upload(audioPath, input.audioFile, {
-          contentType: 'audio/mpeg',
-          cacheControl: '3600',
-          upsert: false,
-        });
 
-      if (audioUploadError) {
-        await supabase.storage.from(COMICS_BUCKET).remove(uploadedPaths);
-        throw new Error(
-          `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
-        );
+    try {
+      // 1. Optional PDF upload
+      if (input.pdfFile) {
+        const pdfPath = `pdfs/${slug}-${stamp}.pdf`;
+        const { error: pdfUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(pdfPath, input.pdfFile, {
+            contentType: 'application/pdf',
+            cacheControl: '3600',
+            upsert: false,
+          });
+
+        if (pdfUploadError) {
+          throw new Error(
+            `Erro ao enviar o PDF para o Storage (${COMICS_BUCKET}): ${pdfUploadError.message}`
+          );
+        }
+        uploadedPaths.push(pdfPath);
+        const { data: pdfUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(pdfPath);
+        pdfPublicUrl = pdfUrlData.publicUrl;
       }
-      uploadedPaths.push(audioPath);
 
-      const { data: audioUrlData } = supabase.storage
-        .from(COMICS_BUCKET)
-        .getPublicUrl(audioPath);
-      audioPublicUrl = audioUrlData.publicUrl;
+      // 2. Cover priority: custom coverFile > PDF Page 1 coverBlob > automatic YouTube thumbnail
+      if (input.coverFile) {
+        const validationErr = validateCoverImageFile(input.coverFile);
+        if (validationErr) {
+          throw new Error(validationErr);
+        }
+        const { ext, contentType } = getCoverFileExtension(input.coverFile);
+        const customCoverPath = `covers/${slug}-${stamp}.${ext}`;
+        const { error: coverUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(customCoverPath, input.coverFile, {
+            contentType,
+            cacheControl: '3600',
+            upsert: false,
+          });
+
+        if (coverUploadError) {
+          throw new Error(
+            `Erro ao enviar a capa para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
+          );
+        }
+        uploadedPaths.push(customCoverPath);
+        const { data: coverUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(customCoverPath);
+        coverPublicUrl = coverUrlData.publicUrl;
+      } else if (input.coverBlob) {
+        const coverPath = `covers/${slug}-${stamp}.jpg`;
+        const { error: coverUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(coverPath, input.coverBlob, {
+            contentType: 'image/jpeg',
+            cacheControl: '3600',
+            upsert: false,
+          });
+
+        if (coverUploadError) {
+          throw new Error(
+            `Erro ao enviar a capa para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
+          );
+        }
+        uploadedPaths.push(coverPath);
+        const { data: coverUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(coverPath);
+        coverPublicUrl = coverUrlData.publicUrl;
+      } else if (videoId) {
+        coverPublicUrl =
+          buildYouTubeThumbnailUrl(videoId) ??
+          `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+      }
+
+      // 3. Optional MP3 narration audio upload to "comics" bucket (folder audios/)
+      if (input.audioFile) {
+        const audioPath = buildAudioStoragePath(input.title, stamp);
+        const { error: audioUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(audioPath, input.audioFile, {
+            contentType: 'audio/mpeg',
+            cacheControl: '3600',
+            upsert: false,
+          });
+
+        if (audioUploadError) {
+          throw new Error(
+            `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
+          );
+        }
+        uploadedPaths.push(audioPath);
+
+        const { data: audioUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(audioPath);
+        audioPublicUrl = audioUrlData.publicUrl;
+      }
+    } catch (uploadErr) {
+      if (uploadedPaths.length > 0) {
+        await supabase.storage
+          .from(COMICS_BUCKET)
+          .remove(uploadedPaths)
+          .catch(() => undefined);
+      }
+      throw uploadErr;
     }
 
-    const { data: pdfUrlData } = supabase.storage
-      .from(COMICS_BUCKET)
-      .getPublicUrl(pdfPath);
-    const { data: coverUrlData } = supabase.storage
-      .from(COMICS_BUCKET)
-      .getPublicUrl(coverPath);
+    const resolvedMediaType = resolveStoryMediaType(hasPdf, hasVideo);
+    const resolvedPageCount = hasPdf
+      ? Math.max(1, Number(input.pageCount) || 1)
+      : 1;
 
     const basePayload = {
       title: input.title.trim(),
       category: input.category,
       age_range: input.ageRange,
       is_free: input.isFree,
-      pdf_url: pdfUrlData.publicUrl,
-      cover_url: coverUrlData.publicUrl,
-      page_count: input.pageCount,
+      pdf_url: pdfPublicUrl,
+      cover_url: coverPublicUrl,
+      page_count: resolvedPageCount,
     };
 
-    // 4. Insert metadata row into "stories" table (with media_type='pdf' and optional audio_url)
+    // 4. Insert metadata row into "stories" table (supports PDF-only, Video-only, or PDF + MP3 + Video)
     let insertResult = await supabase
       .from('stories')
       .insert({
         ...basePayload,
-        media_type: 'pdf',
-        video_url: null,
+        media_type: resolvedMediaType,
+        video_url: hasVideo ? trimmedVideoUrl : null,
         audio_url: audioPublicUrl,
       })
       .select(STORY_SELECT_FULL)
       .single();
 
-    if (insertResult.error && isMissingVideoColumnsError(insertResult.error)) {
+    if (
+      insertResult.error &&
+      isMissingVideoColumnsError(insertResult.error) &&
+      !hasVideo
+    ) {
       insertResult = await supabase
         .from('stories')
         .insert({
@@ -434,9 +519,9 @@ export const storageService: IStorageService = {
     if (
       insertResult.error &&
       isMissingAudioColumnError(insertResult.error) &&
-      !audioPublicUrl
+      !audioPublicUrl &&
+      !hasVideo
     ) {
-      // Allow publishing without audio if the optional audio_url column hasn't been created yet
       insertResult = await supabase
         .from('stories')
         .insert(basePayload)
@@ -445,7 +530,17 @@ export const storageService: IStorageService = {
     }
 
     if (insertResult.error || !insertResult.data) {
-      await supabase.storage.from(COMICS_BUCKET).remove(uploadedPaths);
+      if (uploadedPaths.length > 0) {
+        await supabase.storage
+          .from(COMICS_BUCKET)
+          .remove(uploadedPaths)
+          .catch(() => undefined);
+      }
+      if (isMissingVideoColumnsError(insertResult.error)) {
+        throw new Error(
+          'As colunas "media_type" e "video_url" ainda não existem na tabela "stories" do Supabase.'
+        );
+      }
       if (isMissingAudioColumnError(insertResult.error)) {
         throw new Error(
           'A coluna opcional "audio_url" (text) ainda não existe na tabela "stories" do Supabase. Adicione a coluna no Supabase para salvar narrações em MP3.'
@@ -548,16 +643,61 @@ export const storageService: IStorageService = {
 
   async updateStory(story: Story, input: UpdateStoryInput): Promise<Story> {
     const supabase = requireSupabaseClient();
-    const targetMediaType: MediaType =
-      input.mediaType ?? story.mediaType ?? 'pdf';
 
+    const existingPdfUrl = story.pdfUrl?.trim() || null;
+    const existingVideoUrl = story.videoUrl?.trim() || null;
+    const existingAudioUrl = story.audioUrl?.trim() || null;
+
+    // Resolve final video_url without ever erasing existing PDF or audio
+    let nextVideoUrl: string | null = existingVideoUrl;
+    if (input.removeVideo) {
+      nextVideoUrl = null;
+    } else if (input.videoUrl !== undefined) {
+      const trimmed = (input.videoUrl ?? '').trim();
+      if (trimmed) {
+        const videoId = extractYouTubeVideoId(trimmed);
+        if (!videoId) {
+          throw new Error(
+            'Link do YouTube inválido. Cole um link válido do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).'
+          );
+        }
+        nextVideoUrl = trimmed;
+      } else {
+        // Empty text box preserves existing video unless Admin explicitly clicked "Remover vídeo"
+        nextVideoUrl = existingVideoUrl;
+      }
+    }
+
+    const finalHasPdf = Boolean(input.pdfFile || existingPdfUrl);
+    const finalVideoId = extractYouTubeVideoId(nextVideoUrl);
+    const finalHasVideo = Boolean(finalVideoId);
+
+    if (!finalHasPdf && !finalHasVideo) {
+      throw new Error(
+        'A história precisa ter pelo menos um arquivo PDF ou um link de vídeo do YouTube.'
+      );
+    }
+
+    const resolvedMediaType = resolveStoryMediaType(finalHasPdf, finalHasVideo);
+
+    const slug = slugifyFilename(input.title || story.title);
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    let newPdfPath: string | null = null;
     let newAudioPath: string | null = null;
     let newCoverPath: string | null = null;
+
+    let nextPdfUrl: string | undefined = undefined;
+    let nextPageCount: number | undefined = undefined;
     let nextAudioUrl: string | null | undefined = undefined;
     let nextCoverUrl: string | undefined = undefined;
 
+    const oldPdfPath = extractStoragePathFromPublicUrl(
+      existingPdfUrl,
+      COMICS_BUCKET
+    );
     const oldAudioPath = extractStoragePathFromPublicUrl(
-      story.audioUrl,
+      existingAudioUrl,
       COMICS_BUCKET
     );
     const oldCoverPath = extractStoragePathFromPublicUrl(
@@ -565,37 +705,42 @@ export const storageService: IStorageService = {
       COMICS_BUCKET
     );
 
-    const baseUpdate: Record<string, unknown> = {
-      title: input.title.trim(),
-      category: input.category,
-      age_range: input.ageRange,
-      is_free: input.isFree,
-      media_type: targetMediaType,
-    };
+    const uploadedRollbackPaths: string[] = [];
 
-    if (targetMediaType === 'video') {
-      const cleanVideoUrl = (input.videoUrl ?? story.videoUrl ?? '').trim();
-      const videoId = extractYouTubeVideoId(cleanVideoUrl);
-      if (!videoId) {
-        throw new Error(
-          'Link do YouTube inválido. Cole um link válido do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).'
-        );
+    try {
+      // 1. Optional new/replacement PDF upload
+      if (input.pdfFile) {
+        newPdfPath = `pdfs/${slug}-${stamp}.pdf`;
+        const { error: pdfUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(newPdfPath, input.pdfFile, {
+            contentType: 'application/pdf',
+            cacheControl: '3600',
+            upsert: false,
+          });
+        if (pdfUploadError) {
+          throw new Error(
+            `Erro ao enviar o novo PDF para o Storage (${COMICS_BUCKET}): ${pdfUploadError.message}`
+          );
+        }
+        uploadedRollbackPaths.push(newPdfPath);
+        const { data: pdfUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(newPdfPath);
+        nextPdfUrl = pdfUrlData.publicUrl;
+        if (input.pageCount && input.pageCount > 0) {
+          nextPageCount = input.pageCount;
+        }
       }
 
-      baseUpdate.video_url = cleanVideoUrl;
-      baseUpdate.pdf_url = null;
-      nextAudioUrl = null;
-
+      // 2. Optional cover update (custom image > new PDF Page 1 cover > YouTube thumbnail fallback)
       if (input.coverFile) {
         const validationErr = validateCoverImageFile(input.coverFile);
         if (validationErr) {
           throw new Error(validationErr);
         }
-        const slug = slugifyFilename(input.title || story.title);
-        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const { ext, contentType } = getCoverFileExtension(input.coverFile);
         newCoverPath = `covers/${slug}-${stamp}.${ext}`;
-
         const { error: coverUploadError } = await supabase.storage
           .from(COMICS_BUCKET)
           .upload(newCoverPath, input.coverFile, {
@@ -603,35 +748,48 @@ export const storageService: IStorageService = {
             cacheControl: '3600',
             upsert: false,
           });
-
         if (coverUploadError) {
           throw new Error(
-            `Erro ao enviar a capa do vídeo para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
+            `Erro ao enviar a capa para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
           );
         }
-
+        uploadedRollbackPaths.push(newCoverPath);
+        const { data: coverUrlData } = supabase.storage
+          .from(COMICS_BUCKET)
+          .getPublicUrl(newCoverPath);
+        nextCoverUrl = coverUrlData.publicUrl;
+      } else if (input.coverBlob) {
+        newCoverPath = `covers/${slug}-${stamp}.jpg`;
+        const { error: coverUploadError } = await supabase.storage
+          .from(COMICS_BUCKET)
+          .upload(newCoverPath, input.coverBlob, {
+            contentType: 'image/jpeg',
+            cacheControl: '3600',
+            upsert: false,
+          });
+        if (coverUploadError) {
+          throw new Error(
+            `Erro ao enviar a capa do PDF para o Storage (${COMICS_BUCKET}): ${coverUploadError.message}`
+          );
+        }
+        uploadedRollbackPaths.push(newCoverPath);
         const { data: coverUrlData } = supabase.storage
           .from(COMICS_BUCKET)
           .getPublicUrl(newCoverPath);
         nextCoverUrl = coverUrlData.publicUrl;
       } else if (
-        input.useYoutubeThumbnail ||
-        !story.coverUrl ||
-        isYouTubeThumbnailUrl(story.coverUrl)
+        finalVideoId &&
+        (input.useYoutubeThumbnail ||
+          !story.coverUrl ||
+          (!finalHasPdf && isYouTubeThumbnailUrl(story.coverUrl)))
       ) {
         nextCoverUrl =
-          buildYouTubeThumbnailUrl(videoId) ??
-          `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+          buildYouTubeThumbnailUrl(finalVideoId) ??
+          `https://img.youtube.com/vi/${finalVideoId}/hqdefault.jpg`;
       }
 
-      if (nextCoverUrl !== undefined) {
-        baseUpdate.cover_url = nextCoverUrl;
-      }
-    } else {
-      // PDF story: preserve existing PDF + optional MP3 behavior
-      baseUpdate.video_url = null;
+      // 3. Optional MP3 audio update or explicit removal (never cleared when editing video!)
       if (input.audioFile) {
-        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         newAudioPath = buildAudioStoragePath(input.title || story.title, stamp);
         const { error: audioUploadError } = await supabase.storage
           .from(COMICS_BUCKET)
@@ -640,13 +798,12 @@ export const storageService: IStorageService = {
             cacheControl: '3600',
             upsert: false,
           });
-
         if (audioUploadError) {
           throw new Error(
             `Erro ao enviar o áudio MP3 para o Storage (${COMICS_BUCKET}/audios): ${audioUploadError.message}`
           );
         }
-
+        uploadedRollbackPaths.push(newAudioPath);
         const { data: audioUrlData } = supabase.storage
           .from(COMICS_BUCKET)
           .getPublicUrl(newAudioPath);
@@ -654,12 +811,37 @@ export const storageService: IStorageService = {
       } else if (input.removeAudio) {
         nextAudioUrl = null;
       }
+    } catch (uploadErr) {
+      if (uploadedRollbackPaths.length > 0) {
+        await supabase.storage
+          .from(COMICS_BUCKET)
+          .remove(uploadedRollbackPaths)
+          .catch(() => undefined);
+      }
+      throw uploadErr;
     }
 
-    const updatePayload =
-      nextAudioUrl !== undefined
-        ? { ...baseUpdate, audio_url: nextAudioUrl }
-        : baseUpdate;
+    const updatePayload: Record<string, unknown> = {
+      title: input.title.trim(),
+      category: input.category,
+      age_range: input.ageRange,
+      is_free: input.isFree,
+      media_type: resolvedMediaType,
+      video_url: nextVideoUrl,
+    };
+
+    if (nextPdfUrl !== undefined) {
+      updatePayload.pdf_url = nextPdfUrl;
+    }
+    if (nextPageCount !== undefined) {
+      updatePayload.page_count = nextPageCount;
+    }
+    if (nextCoverUrl !== undefined) {
+      updatePayload.cover_url = nextCoverUrl;
+    }
+    if (nextAudioUrl !== undefined) {
+      updatePayload.audio_url = nextAudioUrl;
+    }
 
     let updateResult = await supabase
       .from('stories')
@@ -671,9 +853,10 @@ export const storageService: IStorageService = {
     if (
       updateResult.error &&
       isMissingVideoColumnsError(updateResult.error) &&
-      targetMediaType === 'pdf'
+      !finalHasVideo
     ) {
-      const { media_type: _mt, video_url: _vu, ...pdfOnlyPayload } = updatePayload;
+      const { media_type: _mt, video_url: _vu, ...pdfOnlyPayload } =
+        updatePayload;
       updateResult = await supabase
         .from('stories')
         .update(pdfOnlyPayload)
@@ -686,9 +869,14 @@ export const storageService: IStorageService = {
       updateResult.error &&
       isMissingAudioColumnError(updateResult.error) &&
       nextAudioUrl === undefined &&
-      targetMediaType === 'pdf'
+      !finalHasVideo
     ) {
-      const { media_type: _mt, video_url: _vu, ...legacyBase } = baseUpdate;
+      const {
+        media_type: _mt,
+        video_url: _vu,
+        audio_url: _au,
+        ...legacyBase
+      } = updatePayload;
       updateResult = await supabase
         .from('stories')
         .update(legacyBase)
@@ -698,14 +886,16 @@ export const storageService: IStorageService = {
     }
 
     if (updateResult.error || !updateResult.data) {
-      const rollbackPaths = [newAudioPath, newCoverPath].filter(
-        (p): p is string => Boolean(p)
-      );
-      if (rollbackPaths.length > 0) {
+      if (uploadedRollbackPaths.length > 0) {
         await supabase.storage
           .from(COMICS_BUCKET)
-          .remove(rollbackPaths)
+          .remove(uploadedRollbackPaths)
           .catch(() => undefined);
+      }
+      if (isMissingVideoColumnsError(updateResult.error)) {
+        throw new Error(
+          'As colunas "media_type" e "video_url" ainda não existem na tabela "stories" do Supabase.'
+        );
       }
       if (isMissingAudioColumnError(updateResult.error)) {
         throw new Error(
@@ -719,9 +909,12 @@ export const storageService: IStorageService = {
       );
     }
 
-    // Remove replaced or deleted files from Storage cleanly (best-effort)
+    // Remove ONLY replaced or explicitly deleted files from Storage (best-effort)
     const cleanupPaths: string[] = [];
-    if (oldAudioPath && (newAudioPath || input.removeAudio || targetMediaType === 'video')) {
+    if (oldPdfPath && newPdfPath) {
+      cleanupPaths.push(oldPdfPath);
+    }
+    if (oldAudioPath && (newAudioPath || input.removeAudio)) {
       cleanupPaths.push(oldAudioPath);
     }
     if (oldCoverPath && (newCoverPath || input.useYoutubeThumbnail)) {

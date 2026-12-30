@@ -4,9 +4,15 @@ import {
   buildYouTubeEmbedUrl,
   buildYouTubeThumbnailUrl,
   extractYouTubeVideoId,
+  hasBothMedia,
+  hasPdfMedia,
+  hasVideoMedia,
+  isVideoOnlyStory,
   isVideoStory,
   isYouTubeThumbnailUrl,
   normalizeMediaType,
+  resolveStoryMediaType,
+  resolveStoryOpenMode,
   validateCoverImageFile,
 } from './youtubeHelpers';
 
@@ -87,10 +93,50 @@ test('normalizeMediaType and isVideoStory default null/empty/pdf safely to pdf',
   assert.equal(normalizeMediaType('video'), 'video');
   assert.equal(normalizeMediaType(' VIDEO '), 'video');
 
-  assert.equal(isVideoStory({ mediaType: 'video' }), true);
-  assert.equal(isVideoStory({ mediaType: 'pdf' }), false);
-  assert.equal(isVideoStory({}), false);
+  assert.equal(isVideoStory({ mediaType: 'video', pdfUrl: '' }), true);
+  assert.equal(isVideoStory({ mediaType: 'pdf', pdfUrl: '' }), false);
+  assert.equal(isVideoStory({ pdfUrl: '' }), false);
   assert.equal(isVideoStory(null), false);
+});
+
+test('dual-media helpers classify PDF-only, Video-only, and PDF+Video stories accurately', () => {
+  const pdfOnly = {
+    mediaType: 'pdf' as const,
+    pdfUrl: 'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/a.pdf',
+    videoUrl: null,
+  };
+  const videoOnly = {
+    mediaType: 'video' as const,
+    pdfUrl: '',
+    videoUrl: 'https://youtu.be/dQw4w9WgXcQ',
+  };
+  const bothMedia = {
+    mediaType: 'pdf' as const,
+    pdfUrl: 'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/a.pdf',
+    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  };
+
+  assert.equal(hasPdfMedia(pdfOnly), true);
+  assert.equal(hasVideoMedia(pdfOnly), false);
+  assert.equal(hasBothMedia(pdfOnly), false);
+  assert.equal(isVideoOnlyStory(pdfOnly), false);
+  assert.equal(resolveStoryOpenMode(pdfOnly), 'pdf');
+
+  assert.equal(hasPdfMedia(videoOnly), false);
+  assert.equal(hasVideoMedia(videoOnly), true);
+  assert.equal(hasBothMedia(videoOnly), false);
+  assert.equal(isVideoOnlyStory(videoOnly), true);
+  assert.equal(resolveStoryOpenMode(videoOnly), 'video');
+
+  assert.equal(hasPdfMedia(bothMedia), true);
+  assert.equal(hasVideoMedia(bothMedia), true);
+  assert.equal(hasBothMedia(bothMedia), true);
+  assert.equal(isVideoOnlyStory(bothMedia), false);
+  assert.equal(resolveStoryOpenMode(bothMedia), 'choose');
+
+  assert.equal(resolveStoryMediaType(true, false), 'pdf');
+  assert.equal(resolveStoryMediaType(true, true), 'pdf');
+  assert.equal(resolveStoryMediaType(false, true), 'video');
 });
 
 test('validateCoverImageFile allows valid image formats up to 10 MB and rejects invalid files', () => {

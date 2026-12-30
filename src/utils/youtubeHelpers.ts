@@ -32,12 +32,76 @@ export function normalizeMediaType(value: string | null | undefined): MediaType 
 }
 
 /**
- * Returns true when the story is a YouTube video story.
+ * Returns true when the story has a PDF file URL linked.
+ */
+export function hasPdfMedia(
+  story: Pick<Story, 'pdfUrl'> | null | undefined
+): boolean {
+  return Boolean(story?.pdfUrl?.trim());
+}
+
+/**
+ * Returns true when the story has a valid YouTube video URL linked.
+ */
+export function hasVideoMedia(
+  story: Pick<Story, 'videoUrl'> | null | undefined
+): boolean {
+  return Boolean(extractYouTubeVideoId(story?.videoUrl));
+}
+
+/**
+ * Returns true when a single story has BOTH a PDF comic and a YouTube video.
+ */
+export function hasBothMedia(
+  story: Pick<Story, 'pdfUrl' | 'videoUrl'> | null | undefined
+): boolean {
+  return hasPdfMedia(story) && hasVideoMedia(story);
+}
+
+/**
+ * Returns true when the story has ONLY a YouTube video (no PDF).
+ */
+export function isVideoOnlyStory(
+  story: Pick<Story, 'mediaType' | 'pdfUrl' | 'videoUrl'> | null | undefined
+): boolean {
+  if (!story) return false;
+  if (hasPdfMedia(story)) return false;
+  return hasVideoMedia(story) || story.mediaType === 'video';
+}
+
+/**
+ * Returns true when the story is a video-only story (legacy compatibility helper).
  */
 export function isVideoStory(
-  story: Pick<Story, 'mediaType'> | null | undefined
+  story: Pick<Story, 'mediaType' | 'pdfUrl' | 'videoUrl'> | null | undefined
 ): boolean {
-  return story?.mediaType === 'video';
+  return isVideoOnlyStory(story);
+}
+
+/**
+ * Resolves the DB `media_type` value:
+ * - 'video' if the story has ONLY video (no PDF)
+ * - 'pdf' if the story has PDF (either PDF-only or PDF + Video)
+ */
+export function resolveStoryMediaType(
+  hasPdf: boolean,
+  hasVideo: boolean
+): MediaType {
+  return !hasPdf && hasVideo ? 'video' : 'pdf';
+}
+
+/**
+ * Determines what should open when a child clicks an unlocked story:
+ * - 'choose' when BOTH PDF and YouTube video are available
+ * - 'video' when ONLY YouTube video is available
+ * - 'pdf' when ONLY PDF is available (or fallback)
+ */
+export function resolveStoryOpenMode(
+  story: Pick<Story, 'mediaType' | 'pdfUrl' | 'videoUrl'> | null | undefined
+): 'pdf' | 'video' | 'choose' {
+  if (hasBothMedia(story)) return 'choose';
+  if (isVideoOnlyStory(story)) return 'video';
+  return 'pdf';
 }
 
 /**
