@@ -67,7 +67,7 @@ test('buildYouTubeEmbedUrl and buildYouTubeThumbnailUrl produce exact privacy-en
   const url = 'https://youtu.be/AbCdEf123_-?si=sharetoken';
   assert.equal(
     buildYouTubeEmbedUrl(url),
-    'https://www.youtube-nocookie.com/embed/AbCdEf123_-?rel=0&modestbranding=1&playsinline=1'
+    'https://www.youtube-nocookie.com/embed/AbCdEf123_-?rel=0&modestbranding=1&playsinline=1&fs=1'
   );
   assert.equal(
     buildYouTubeThumbnailUrl(url),

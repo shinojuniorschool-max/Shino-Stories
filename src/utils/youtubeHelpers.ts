@@ -201,7 +201,7 @@ export function buildYouTubeEmbedUrl(
 ): string | null {
   const videoId = extractYouTubeVideoId(videoUrlOrId);
   if (!videoId) return null;
-  return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&playsinline=1`;
+  return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&playsinline=1&fs=1`;
 }
 
 /**
