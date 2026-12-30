@@ -31,55 +31,68 @@ export function normalizeMediaType(value: string | null | undefined): MediaType 
   return value?.trim().toLowerCase() === 'video' ? 'video' : 'pdf';
 }
 
+type StoryMediaLike =
+  | Pick<Story, 'pdfUrl' | 'videoUrl'>
+  | {
+      pdfUrl?: string | null;
+      videoUrl?: string | null;
+      pdf_url?: string | null;
+      video_url?: string | null;
+      mediaType?: MediaType | null;
+      media_type?: string | null;
+    }
+  | null
+  | undefined;
+
 /**
- * Returns true when the story has a PDF file URL linked.
+ * Returns true when the story has a non-empty PDF URL linked (`pdf_url` / `pdfUrl`).
+ * Never inspects `media_type`.
  */
-export function hasPdfMedia(
-  story: Pick<Story, 'pdfUrl'> | null | undefined
-): boolean {
-  return Boolean(story?.pdfUrl?.trim());
+export function hasPdfMedia(story: StoryMediaLike): boolean {
+  if (!story) return false;
+  const raw =
+    ('pdfUrl' in story ? story.pdfUrl : undefined) ??
+    ('pdf_url' in story ? story.pdf_url : undefined);
+  return Boolean(raw && raw.trim());
 }
 
 /**
- * Returns true when the story has a valid YouTube video URL linked.
+ * Returns true when the story has a non-empty video URL linked (`video_url` / `videoUrl`).
+ * Never inspects `media_type`.
  */
-export function hasVideoMedia(
-  story: Pick<Story, 'videoUrl'> | null | undefined
-): boolean {
-  return Boolean(extractYouTubeVideoId(story?.videoUrl));
+export function hasVideoMedia(story: StoryMediaLike): boolean {
+  if (!story) return false;
+  const raw =
+    ('videoUrl' in story ? story.videoUrl : undefined) ??
+    ('video_url' in story ? story.video_url : undefined);
+  return Boolean(raw && raw.trim());
 }
 
 /**
- * Returns true when a single story has BOTH a PDF comic and a YouTube video.
+ * Returns true when a single story has BOTH a PDF URL and a video URL.
  */
-export function hasBothMedia(
-  story: Pick<Story, 'pdfUrl' | 'videoUrl'> | null | undefined
-): boolean {
+export function hasBothMedia(story: StoryMediaLike): boolean {
   return hasPdfMedia(story) && hasVideoMedia(story);
 }
 
 /**
- * Returns true when the story has ONLY a YouTube video (no PDF).
+ * Returns true when the story has ONLY a video URL (no PDF URL).
+ * Never inspects `media_type`.
  */
-export function isVideoOnlyStory(
-  story: Pick<Story, 'mediaType' | 'pdfUrl' | 'videoUrl'> | null | undefined
-): boolean {
-  if (!story) return false;
-  if (hasPdfMedia(story)) return false;
-  return hasVideoMedia(story) || story.mediaType === 'video';
+export function isVideoOnlyStory(story: StoryMediaLike): boolean {
+  return !hasPdfMedia(story) && hasVideoMedia(story);
 }
 
 /**
- * Returns true when the story is a video-only story (legacy compatibility helper).
+ * Returns true when the story is video-only (legacy compatibility alias).
+ * Never inspects `media_type`.
  */
-export function isVideoStory(
-  story: Pick<Story, 'mediaType' | 'pdfUrl' | 'videoUrl'> | null | undefined
-): boolean {
+export function isVideoStory(story: StoryMediaLike): boolean {
   return isVideoOnlyStory(story);
 }
 
 /**
- * Resolves the DB `media_type` value:
+ * Resolves the DB `media_type` value for storage compatibility:
  * - 'video' if the story has ONLY video (no PDF)
  * - 'pdf' if the story has PDF (either PDF-only or PDF + Video)
  */
@@ -91,16 +104,20 @@ export function resolveStoryMediaType(
 }
 
 /**
- * Determines what should open when a child clicks an unlocked story:
- * - 'choose' when BOTH PDF and YouTube video are available
- * - 'video' when ONLY YouTube video is available
- * - 'pdf' when ONLY PDF is available (or fallback)
+ * Determines what should open when a child clicks an unlocked story,
+ * checking ONLY `pdf_url`/`pdfUrl` and `video_url`/`videoUrl` directly (never `media_type`):
+ * - 'choose' when BOTH PDF and video URLs are non-empty
+ * - 'pdf' when ONLY PDF URL is non-empty
+ * - 'video' when ONLY video URL is non-empty
  */
 export function resolveStoryOpenMode(
-  story: Pick<Story, 'mediaType' | 'pdfUrl' | 'videoUrl'> | null | undefined
+  story: StoryMediaLike
 ): 'pdf' | 'video' | 'choose' {
-  if (hasBothMedia(story)) return 'choose';
-  if (isVideoOnlyStory(story)) return 'video';
+  const hasPdf = hasPdfMedia(story);
+  const hasVideo = hasVideoMedia(story);
+  if (hasPdf && hasVideo) return 'choose';
+  if (hasPdf) return 'pdf';
+  if (hasVideo) return 'video';
   return 'pdf';
 }
 

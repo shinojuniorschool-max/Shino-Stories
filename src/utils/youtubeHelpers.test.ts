@@ -85,7 +85,7 @@ test('buildYouTubeEmbedUrl and buildYouTubeThumbnailUrl produce exact privacy-en
   assert.equal(buildYouTubeThumbnailUrl('https://example.com/nope'), null);
 });
 
-test('normalizeMediaType and isVideoStory default null/empty/pdf safely to pdf', () => {
+test('normalizeMediaType defaults null/empty/pdf safely to pdf and isVideoStory ignores media_type', () => {
   assert.equal(normalizeMediaType(undefined), 'pdf');
   assert.equal(normalizeMediaType(null), 'pdf');
   assert.equal(normalizeMediaType(''), 'pdf');
@@ -93,27 +93,44 @@ test('normalizeMediaType and isVideoStory default null/empty/pdf safely to pdf',
   assert.equal(normalizeMediaType('video'), 'video');
   assert.equal(normalizeMediaType(' VIDEO '), 'video');
 
-  assert.equal(isVideoStory({ mediaType: 'video', pdfUrl: '' }), true);
-  assert.equal(isVideoStory({ mediaType: 'pdf', pdfUrl: '' }), false);
+  // Must check URLs directly, NEVER media_type alone
+  assert.equal(
+    isVideoStory({ mediaType: 'video', pdfUrl: '', videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }),
+    true
+  );
+  assert.equal(isVideoStory({ mediaType: 'video', pdfUrl: '', videoUrl: '' }), false);
+  assert.equal(
+    isVideoStory({
+      mediaType: 'video',
+      pdfUrl: 'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/a.pdf',
+      videoUrl: 'https://youtu.be/dQw4w9WgXcQ',
+    }),
+    false
+  );
   assert.equal(isVideoStory({ pdfUrl: '' }), false);
   assert.equal(isVideoStory(null), false);
 });
 
-test('dual-media helpers classify PDF-only, Video-only, and PDF+Video stories accurately', () => {
+test('dual-media helpers decide strictly from pdfUrl/pdf_url and videoUrl/video_url (ignoring media_type)', () => {
   const pdfOnly = {
-    mediaType: 'pdf' as const,
+    mediaType: 'video' as const, // intentionally mismatched to prove media_type is ignored
     pdfUrl: 'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/a.pdf',
     videoUrl: null,
   };
   const videoOnly = {
-    mediaType: 'video' as const,
-    pdfUrl: '',
+    mediaType: 'pdf' as const, // intentionally mismatched to prove media_type is ignored
+    pdfUrl: '   ',
     videoUrl: 'https://youtu.be/dQw4w9WgXcQ',
   };
-  const bothMedia = {
-    mediaType: 'pdf' as const,
+  const bothMediaEvenWithVideoMediaType = {
+    mediaType: 'video' as const, // DB row might still say media_type = 'video'
     pdfUrl: 'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/a.pdf',
     videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  };
+  const snakeCaseBoth = {
+    media_type: 'video',
+    pdf_url: 'https://abc.supabase.co/storage/v1/object/public/comics/pdfs/b.pdf',
+    video_url: 'https://youtu.be/dQw4w9WgXcQ',
   };
 
   assert.equal(hasPdfMedia(pdfOnly), true);
@@ -128,11 +145,15 @@ test('dual-media helpers classify PDF-only, Video-only, and PDF+Video stories ac
   assert.equal(isVideoOnlyStory(videoOnly), true);
   assert.equal(resolveStoryOpenMode(videoOnly), 'video');
 
-  assert.equal(hasPdfMedia(bothMedia), true);
-  assert.equal(hasVideoMedia(bothMedia), true);
-  assert.equal(hasBothMedia(bothMedia), true);
-  assert.equal(isVideoOnlyStory(bothMedia), false);
-  assert.equal(resolveStoryOpenMode(bothMedia), 'choose');
+  assert.equal(hasPdfMedia(bothMediaEvenWithVideoMediaType), true);
+  assert.equal(hasVideoMedia(bothMediaEvenWithVideoMediaType), true);
+  assert.equal(hasBothMedia(bothMediaEvenWithVideoMediaType), true);
+  assert.equal(isVideoOnlyStory(bothMediaEvenWithVideoMediaType), false);
+  assert.equal(resolveStoryOpenMode(bothMediaEvenWithVideoMediaType), 'choose');
+
+  assert.equal(hasPdfMedia(snakeCaseBoth), true);
+  assert.equal(hasVideoMedia(snakeCaseBoth), true);
+  assert.equal(resolveStoryOpenMode(snakeCaseBoth), 'choose');
 
   assert.equal(resolveStoryMediaType(true, false), 'pdf');
   assert.equal(resolveStoryMediaType(true, true), 'pdf');

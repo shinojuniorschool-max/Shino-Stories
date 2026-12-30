@@ -56,6 +56,7 @@ import {
   PDF_PAGE_JPEG_QUALITY,
   shouldIgnoreSwipeTarget,
 } from '../utils/pdfRenderConfig';
+import { hasVideoMedia } from '../utils/youtubeHelpers';
 
 interface StoryReaderProps {
   story: Story;
@@ -103,6 +104,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
 
   // Optional MP3 Narration (<audio> HTML5 native for Safari/iPad & Android)
   const hasMp3Audio = isValidAudioUrl(story.audioUrl);
+  const canSwitchToVideo = Boolean(onSwitchToVideo && hasVideoMedia(story));
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [mp3Status, setMp3Status] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const [mp3CurrentTime, setMp3CurrentTime] = useState(0);
@@ -1113,7 +1115,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {onSwitchToVideo && (
+              {canSwitchToVideo && (
                 <button
                   type="button"
                   onClick={handleSwitchToVideo}
@@ -1222,23 +1224,45 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
           isFullscreen ? 'pt-safe pb-safe px-2 sm:px-4' : 'p-2.5 sm:p-5'
         } select-none`}
       >
-        {/* Always-visible discreet Exit button in top-right corner during Fullscreen (respecting iOS safe-area) */}
+        {/* Always-visible top-right controls in Fullscreen: optional "▶ Vídeo" next to "✕ Sair" (respecting iOS safe-area) */}
         {isFullscreen && (
-          <button
-            type="button"
-            data-testid="fullscreen-exit-button"
+          <div
             data-no-swipe="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              exitFullscreen();
-            }}
-            aria-label="Sair da tela cheia"
-            title="Sair da tela cheia"
-            className="fixed top-safe-btn right-3 sm:right-4 z-40 min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all"
+            className="fixed top-safe-btn right-3 sm:right-4 z-40 flex items-center gap-2"
           >
-            <X className="w-4 h-4 shrink-0 text-[#FBD705]" />
-            <span>Sair</span>
-          </button>
+            {canSwitchToVideo && (
+              <button
+                type="button"
+                data-testid="fullscreen-top-switch-to-video"
+                data-no-swipe="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSwitchToVideo();
+                }}
+                aria-label="Assistir ao vídeo desta história"
+                title="Assistir ao vídeo no YouTube"
+                className="min-h-[42px] px-3.5 py-2 rounded-full bg-[#FC2E5E] hover:bg-[#e11d48] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                <span>Vídeo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="fullscreen-exit-button"
+              data-no-swipe="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                exitFullscreen();
+              }}
+              aria-label="Sair da tela cheia"
+              title="Sair da tela cheia"
+              className="min-h-[42px] px-3.5 py-2 rounded-full bg-[#071124]/85 hover:bg-[#071124] active:scale-95 text-white border border-white/20 shadow-lg backdrop-blur-md inline-flex items-center gap-1.5 font-display font-bold text-xs sm:text-sm transition-all whitespace-nowrap"
+            >
+              <X className="w-4 h-4 shrink-0 text-[#FBD705]" />
+              <span>Sair</span>
+            </button>
+          </div>
         )}
         {/* Subtle Desktop Side Arrows when not in Fullscreen */}
         {!isFullscreen && currentPage > 1 && (
@@ -1448,7 +1472,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                   <Moon className="w-4 h-4" />
                 )}
               </button>
-              {onSwitchToVideo && (
+              {canSwitchToVideo && (
                 <button
                   type="button"
                   data-testid="fullscreen-switch-to-video"

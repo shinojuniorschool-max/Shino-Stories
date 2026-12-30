@@ -275,8 +275,10 @@ function ShinoStoryAppShell() {
   const openStoryByFormat = useCallback((story: Story) => {
     const openMode = resolveStoryOpenMode(story);
     if (openMode === 'choose') {
+      setActiveViewer(null);
       setChooserStory(story);
     } else {
+      setChooserStory(null);
       setActiveViewer({ story, mode: openMode });
     }
   }, []);

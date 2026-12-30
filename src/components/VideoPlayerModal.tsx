@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { AlertCircle, BookOpen, Film, X } from 'lucide-react';
 import type { Story } from '../types/story';
-import { buildYouTubeEmbedUrl } from '../utils/youtubeHelpers';
+import { buildYouTubeEmbedUrl, hasPdfMedia } from '../utils/youtubeHelpers';
 
 interface VideoPlayerModalProps {
   story: Story;
@@ -15,6 +15,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   onSwitchToPdf,
 }) => {
   const embedUrl = buildYouTubeEmbedUrl(story.videoUrl);
+  const hasPdf = hasPdfMedia(story);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -55,12 +56,12 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {onSwitchToPdf && (
+            {hasPdf && onSwitchToPdf && (
               <button
                 type="button"
                 onClick={onSwitchToPdf}
                 data-testid="video-switch-to-pdf"
-                aria-label="Alternar para ler o gibi em PDF"
+                aria-label="Ler o gibi em PDF"
                 title="Ler o gibi em PDF"
                 className="min-h-[42px] px-3 sm:px-4 py-2 rounded-full bg-[#112240] hover:bg-[#1B345E] active:scale-95 text-white border border-white/20 font-display font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap shrink-0"
               >

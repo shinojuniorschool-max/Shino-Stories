@@ -191,7 +191,7 @@ function mapStoryRow(row: StoryRow): Story {
   const cleanPdfUrl = row.pdf_url?.trim() ?? '';
   const cleanVideoUrl = row.video_url?.trim() || null;
   const hasPdf = Boolean(cleanPdfUrl);
-  const hasVideo = Boolean(extractYouTubeVideoId(cleanVideoUrl));
+  const hasVideo = Boolean(cleanVideoUrl);
   const mediaType: MediaType =
     hasPdf || hasVideo
       ? resolveStoryMediaType(hasPdf, hasVideo)
