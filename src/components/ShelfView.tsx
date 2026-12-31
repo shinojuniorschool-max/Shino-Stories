@@ -31,6 +31,12 @@ import {
   hasVideoMedia,
   isVideoOnlyStory,
 } from '../utils/youtubeHelpers';
+import {
+  LAUNCHES_CATEGORY_FILTER,
+  filterLaunchStories,
+  isStoryLaunch,
+  selectFeaturedStoryWithLaunches,
+} from '../utils/launchHelpers';
 import { StoryCoverArt } from './StoryCoverArt';
 
 interface ShelfViewProps {
@@ -73,15 +79,30 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
   const validUntilBR = validStudentPass
     ? formatExpiresAtBR(studentSession?.expiresAt)
     : null;
+  const now = new Date();
+  const allLaunchStories = filterLaunchStories(stories, 'Todas idades', now);
+  const hasLaunches = allLaunchStories.length > 0;
+  const effectiveCategory: CategoryFilter =
+    selectedCategory === LAUNCHES_CATEGORY_FILTER && !hasLaunches
+      ? 'Todas'
+      : selectedCategory;
+
   const categoryFilters: CategoryFilter[] = [
     'Todas',
+    ...(hasLaunches ? [LAUNCHES_CATEGORY_FILTER] : []),
     ...categories.map((cat) => cat.name),
   ];
-  const filteredStories = filterStories(stories, {
-    category: selectedCategory,
-    ageRange: selectedAgeRange,
-  });
-  const featuredStory = selectFeaturedStory(stories);
+
+  const filteredStories =
+    effectiveCategory === LAUNCHES_CATEGORY_FILTER
+      ? filterLaunchStories(stories, selectedAgeRange, now)
+      : filterStories(stories, {
+          category: effectiveCategory,
+          ageRange: selectedAgeRange,
+        });
+
+  const { story: featuredStory, isLaunchFeatured } =
+    selectFeaturedStoryWithLaunches(stories, selectFeaturedStory, now);
 
   return (
     <div className="w-full max-w-full min-w-0 box-border space-y-5 pb-8">
@@ -154,12 +175,29 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
         >
           <div className="p-4 sm:p-5 lg:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 min-w-0">
             <div className="space-y-2.5 max-w-xl min-w-0 w-full">
-              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
-                <Sparkles className="w-4 h-4 shrink-0" />
-                {featuredStory.accessType === 'gratis'
-                  ? 'Nova História • Grátis'
-                  : 'Destaque da Estante'}
-              </div>
+              {isLaunchFeatured ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="hero-launch-badge"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FBD705] text-[#08142B] text-[11px] font-extrabold uppercase tracking-wider shadow-xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    LANÇAMENTO
+                  </span>
+                  {featuredStory.accessType === 'gratis' && (
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
+                      • Grátis
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBD705]">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  {featuredStory.accessType === 'gratis'
+                    ? 'Nova História • Grátis'
+                    : 'Destaque da Estante'}
+                </div>
+              )}
               <h1 className="font-display text-2xl sm:text-3xl font-bold leading-tight text-white [text-wrap:balance] break-words">
                 {featuredStory.title}
               </h1>
@@ -218,7 +256,7 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
 
       {/* Interactive Category & Age-Range Filters (multi-line wrap, 100% visible) */}
       <div className="w-full max-w-full min-w-0 box-border space-y-2.5">
-        {categories.length > 0 && (
+        {(categories.length > 0 || hasLaunches) && (
           <section
             aria-label="Filtrar histórias por categoria"
             className="w-full max-w-full min-w-0 box-border"
@@ -230,20 +268,31 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
               className="flex flex-wrap gap-2 items-center w-full"
             >
               {categoryFilters.map((category) => {
-                const isActive = selectedCategory === category;
+                const isLaunchesPill = category === LAUNCHES_CATEGORY_FILTER;
+                const isActive = effectiveCategory === category;
                 return (
                   <button
                     key={category}
                     type="button"
+                    data-testid={
+                      isLaunchesPill ? 'shelf-filter-launches' : undefined
+                    }
                     onClick={() => onSelectCategory(category)}
                     aria-pressed={isActive}
-                    className={`max-w-full min-h-[34px] sm:min-h-[40px] px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-bold leading-tight transition-all border ${
-                      isActive
+                    className={`max-w-full min-h-[34px] sm:min-h-[40px] px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-bold leading-tight transition-all border inline-flex items-center gap-1.5 ${
+                      isLaunchesPill
+                        ? isActive
+                          ? 'bg-[#FBD705] text-[#08142B] border-[#D97706] shadow-sm'
+                          : 'bg-[#FFFBEB] dark:bg-[#1A2942] text-[#92400E] dark:text-[#FBD705] border-[#FBD705]/70 dark:border-[#FBD705]/45 hover:border-[#D97706] dark:hover:border-[#FBD705]'
+                        : isActive
                         ? 'bg-[#005EB2] dark:bg-[#0A66C2] text-white border-[#005EB2] dark:border-[#3888E0] shadow-sm'
                         : 'bg-white dark:bg-[#112240] text-[#022359] dark:text-[#E2E8F0] border-[#C4DCF2] dark:border-[#243B61] hover:border-[#005EB2] dark:hover:border-[#3B598A] dark:hover:text-white'
                     }`}
                   >
-                    {category}
+                    {isLaunchesPill && (
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {isLaunchesPill ? 'Lançamentos' : category}
                   </button>
                 );
               })}
@@ -292,9 +341,11 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
       >
         <div className="flex items-center justify-between gap-2 mb-4">
           <h2 className="font-display text-xl sm:text-2xl font-bold text-[#022359] dark:text-[#F1F5F9] truncate">
-            {selectedCategory === 'Todas'
+            {effectiveCategory === 'Todas'
               ? 'Estante Shino Stories'
-              : selectedCategory}
+              : effectiveCategory === LAUNCHES_CATEGORY_FILTER
+              ? 'Lançamentos'
+              : effectiveCategory}
           </h2>
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-xs sm:text-sm font-bold text-[#022359]/65 dark:text-[#94A3B8] tabular-nums whitespace-nowrap">
@@ -364,7 +415,13 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
             </h3>
             <p className="mt-1 text-sm text-[#022359]/75 dark:text-[#94A3B8] max-w-sm mx-auto">
               Em breve novas aventuras educativas
-              {selectedCategory !== 'Todas' ? ` em ${selectedCategory}` : ''}
+              {effectiveCategory !== 'Todas'
+                ? ` em ${
+                    effectiveCategory === LAUNCHES_CATEGORY_FILTER
+                      ? 'Lançamentos'
+                      : effectiveCategory
+                  }`
+                : ''}
               {selectedAgeRange !== 'Todas idades'
                 ? ` para ${selectedAgeRange}`
                 : ''}{' '}
@@ -388,10 +445,11 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
               const unlocked = canReadStory(
                 story,
                 passState,
-                new Date(),
+                now,
                 studentSession
               );
               const isFree = story.accessType === 'gratis';
+              const isLaunch = isStoryLaunch(story, now);
               const hasVideo = hasVideoMedia(story);
               const hasBoth = hasBothMedia(story);
 
@@ -399,8 +457,11 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                 <button
                   key={story.id}
                   type="button"
+                  data-testid={`story-card-${story.id}`}
                   onClick={() => onOpenStory(story)}
                   aria-label={`${story.title}${
+                    isLaunch ? ' (Novo lançamento)' : ''
+                  }${
                     hasBoth ? ' (Gibi e Vídeo)' : hasVideo ? ' (Vídeo)' : ''
                   } — ${
                     isFree
@@ -418,24 +479,37 @@ export const ShelfView: React.FC<ShelfViewProps> = ({
                       className="group-hover:scale-[1.03] transition-transform duration-300"
                     />
 
-                    {/* Visual Access Seal */}
-                    <div className="absolute top-2.5 left-2.5 z-10">
+                    {/* Visual Access Seal (top-left) */}
+                    <div className="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-10">
                       {isFree ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16A34A] text-white text-[11px] font-extrabold tracking-wide shadow-md">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#16A34A] text-white text-[10px] sm:text-[11px] font-extrabold tracking-wide shadow-md">
                           GRÁTIS
                         </span>
                       ) : unlocked ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FBD705] text-[#08142B] text-[11px] font-extrabold tracking-wide shadow-md">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#FBD705] text-[#08142B] text-[10px] sm:text-[11px] font-extrabold tracking-wide shadow-md">
                           <Crown className="w-3 h-3" />
                           LIBERADO
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FC2E5E] text-white text-[11px] font-extrabold tracking-wide shadow-md">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#FC2E5E] text-white text-[10px] sm:text-[11px] font-extrabold tracking-wide shadow-md">
                           <Lock className="w-3 h-3" />
                           EXCLUSIVO
                         </span>
                       )}
                     </div>
+
+                    {/* Launch / New Badge (top-right so it never collides with top-left access seal) */}
+                    {isLaunch && (
+                      <div className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-10">
+                        <span
+                          data-testid="story-launch-badge"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#FBD705] text-[#08142B] text-[10px] sm:text-[11px] font-extrabold tracking-wide shadow-md border border-[#08142B]/15"
+                        >
+                          <Sparkles className="w-3 h-3 shrink-0" />
+                          NOVO
+                        </span>
+                      </div>
+                    )}
 
                     {/* Discreet Video Badge (bottom-left so it never overlaps access seal) */}
                     {hasVideo && (

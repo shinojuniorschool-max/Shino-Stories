@@ -27,6 +27,7 @@ export interface Story {
   category: StoryCategory;
   ageRange: AgeRange;
   isFree: boolean;
+  isLaunch?: boolean;
   accessType: AccessType;
   mediaType?: MediaType;
   pdfUrl: string;

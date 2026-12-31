@@ -191,6 +191,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [storySearchQuery, setStorySearchQuery] = useState('');
   const [ageRange, setAgeRange] = useState<AgeRange>('5-7 anos');
   const [accessType, setAccessType] = useState<AccessType>('exclusivo');
+  const [isLaunch, setIsLaunch] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedAudioFile, setSelectedAudioFile] = useState<File | null>(null);
   const [videoUrlInput, setVideoUrlInput] = useState('');
@@ -215,6 +216,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editCategory, setEditCategory] = useState<StoryCategory>('');
   const [editAgeRange, setEditAgeRange] = useState<AgeRange>('5-7 anos');
   const [editAccessType, setEditAccessType] = useState<AccessType>('exclusivo');
+  const [editIsLaunch, setEditIsLaunch] = useState(false);
   const [editPdfFile, setEditPdfFile] = useState<File | null>(null);
   const [editAudioFile, setEditAudioFile] = useState<File | null>(null);
   const [editRemoveAudio, setEditRemoveAudio] = useState(false);
@@ -624,6 +626,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           category,
           ageRange,
           isFree: accessType === 'gratis',
+          isLaunch,
           videoUrl: trimmedVideoUrl,
           coverFile: selectedVideoCoverFile,
         });
@@ -633,6 +636,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           category,
           ageRange,
           isFree: accessType === 'gratis',
+          isLaunch,
           pageCount,
           pdfFile: selectedFile,
           coverBlob,
@@ -643,6 +647,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
 
       setTitle('');
+      setIsLaunch(false);
       setSelectedFile(null);
       setSelectedAudioFile(null);
       setVideoUrlInput('');
@@ -705,6 +710,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditCategory(story.category);
     setEditAgeRange(story.ageRange);
     setEditAccessType(story.accessType);
+    setEditIsLaunch(Boolean(story.isLaunch));
     setEditPdfFile(null);
     setEditAudioFile(null);
     setEditRemoveAudio(false);
@@ -725,6 +731,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const cancelEditingStory = () => {
     setEditingStoryId(null);
+    setEditIsLaunch(false);
     setEditPdfFile(null);
     setEditAudioFile(null);
     setEditRemoveAudio(false);
@@ -869,6 +876,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         category: editCategory || story.category,
         ageRange: editAgeRange,
         isFree: editAccessType === 'gratis',
+        isLaunch: editIsLaunch,
         pdfFile: editPdfFile,
         coverBlob: newPdfCoverBlob,
         pageCount: newPdfPageCount,
@@ -1568,6 +1576,39 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </button>
               </div>
 
+              {/* Manual Launch Highlight Switch */}
+              <div className="rounded-2xl bg-[#E7F1F9] dark:bg-[#0B1A33] border border-[#C4DCF2] dark:border-[rgba(148,163,184,0.16)] p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
+                    ✨ Destacar como Lançamento
+                  </p>
+                  <p className="text-xs font-semibold text-[#022359]/75 dark:text-[#94A3B8]">
+                    {isLaunch
+                      ? 'Ativo — aparece em destaque no topo e no filtro Lançamentos'
+                      : 'Opcional — histórias novas já entram automaticamente por 14 dias'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isLaunch}
+                  data-testid="create-story-launch-toggle"
+                  aria-label="Destacar esta história como Lançamento"
+                  onClick={() => setIsLaunch((prev) => !prev)}
+                  className={`relative w-14 h-8 rounded-full transition-colors shrink-0 ${
+                    isLaunch
+                      ? 'bg-[#D97706] dark:bg-[#F59E0B]'
+                      : 'bg-[#94A3B8]/60 dark:bg-[#243B61]'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1 left-1 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                      isLaunch ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
               {/* 1. Optional PDF File Picker (required only if no YouTube video) */}
               <div>
                 <label
@@ -2074,6 +2115,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   🎬 Vídeo
                                 </span>
                               )}
+                              {Boolean(story.isLaunch) && (
+                                <span
+                                  data-testid="story-launch-badge-admin"
+                                  title="Marcada manualmente como Lançamento"
+                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBD705]/25 dark:bg-[#FBD705]/20 border border-[#D97706]/35 dark:border-[#FBD705]/40 text-[#92400E] dark:text-[#FBD705] text-[10px] font-extrabold whitespace-nowrap"
+                                >
+                                  ✨ Lançamento
+                                </span>
+                              )}
                             </div>
                             <p className="text-xs font-semibold text-[#022359]/65 dark:text-[#94A3B8] truncate">
                               {story.category} · {story.ageRange} ·{' '}
@@ -2304,6 +2354,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 <span
                                   className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
                                     editAccessType === 'exclusivo'
+                                      ? 'translate-x-5'
+                                      : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+
+                            {/* Manual Launch Highlight Switch inside Edit Panel */}
+                            <div className="sm:col-span-2 rounded-xl bg-white dark:bg-[#112240] border border-[#C4DCF2] dark:border-[#243B61] px-3 py-2.5 flex items-center justify-between gap-3">
+                              <div>
+                                <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#022359] dark:text-[#E7F1F9]">
+                                  ✨ Destacar como Lançamento
+                                </p>
+                                <p className="text-[11px] font-semibold text-[#022359]/70 dark:text-[#94A3B8]">
+                                  {editIsLaunch
+                                    ? 'Destacada manualmente como Lançamento na estante'
+                                    : 'Desativado — histórias novas entram automaticamente por 14 dias'}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={editIsLaunch}
+                                data-testid="edit-story-launch-toggle"
+                                aria-label="Destacar esta história como Lançamento na edição"
+                                onClick={() =>
+                                  setEditIsLaunch((prev) => !prev)
+                                }
+                                className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                                  editIsLaunch
+                                    ? 'bg-[#D97706] dark:bg-[#F59E0B]'
+                                    : 'bg-[#94A3B8]/60 dark:bg-[#243B61]'
+                                }`}
+                              >
+                                <span
+                                  className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                                    editIsLaunch
                                       ? 'translate-x-5'
                                       : 'translate-x-0'
                                   }`}

@@ -6,6 +6,9 @@ export const COMICS_BUCKET = 'comics';
 const rawUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
 const rawAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
 
+export const supabaseUrl: string = rawUrl;
+export const supabaseAnonKey: string = rawAnonKey;
+
 function isValidHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
